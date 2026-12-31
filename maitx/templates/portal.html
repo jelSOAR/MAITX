@@ -364,6 +364,21 @@
           <span class="match-count" id="matchCount">--</span>
         </div>
 
+        <div class="pager-bar" id="pagerBarTop">
+          <span class="js-pager-info">Showing 0 of 0</span>
+          <div class="pager-controls">
+            <label for="pageSizeSelectTop" style="color:var(--muted);">Show:</label>
+            <select id="pageSizeSelectTop" class="select-compact js-page-size" style="padding:4px 8px; font-size:0.75rem;" onchange="setPageSize(this.value)">
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+              <option value="200">200</option>
+            </select>
+            <button type="button" class="btn btn-sm js-prev-page" onclick="changePage(-1)">Prev</button>
+            <span class="js-page-indicator">Page 1 of 1</span>
+            <button type="button" class="btn btn-sm js-next-page" onclick="changePage(1)">Next</button>
+          </div>
+        </div>
+
         <div class="table-wrap">
           <table class="feed-tbl">
             <thead>
@@ -384,17 +399,17 @@
         </div>
 
         <div class="pager-bar" id="pagerBar">
-          <span id="pagerInfo">Showing 0 of 0</span>
+          <span id="pagerInfo" class="js-pager-info">Showing 0 of 0</span>
           <div class="pager-controls">
             <label for="pageSizeSelect" style="color:var(--muted);">Show:</label>
-            <select id="pageSizeSelect" class="select-compact" style="padding:4px 8px; font-size:0.75rem;" onchange="setPageSize(this.value)">
+            <select id="pageSizeSelect" class="select-compact js-page-size" style="padding:4px 8px; font-size:0.75rem;" onchange="setPageSize(this.value)">
               <option value="50" selected>50</option>
               <option value="100">100</option>
               <option value="200">200</option>
             </select>
-            <button type="button" class="btn btn-sm" id="prevPageBtn" onclick="changePage(-1)">Prev</button>
-            <span id="pageIndicator">Page 1 of 1</span>
-            <button type="button" class="btn btn-sm" id="nextPageBtn" onclick="changePage(1)">Next</button>
+            <button type="button" class="btn btn-sm js-prev-page" id="prevPageBtn" onclick="changePage(-1)">Prev</button>
+            <span id="pageIndicator" class="js-page-indicator">Page 1 of 1</span>
+            <button type="button" class="btn btn-sm js-next-page" id="nextPageBtn" onclick="changePage(1)">Next</button>
           </div>
         </div>
       </section>
@@ -1369,7 +1384,12 @@
       CURRENT_PAGE = 1;
       renderList();
     }
-    function setPageSize(sz) { PAGE_SIZE = Math.max(10, parseInt(sz, 10) || 50); CURRENT_PAGE = 1; renderList(); }
+    function setPageSize(sz) {
+      PAGE_SIZE = Math.max(10, parseInt(sz, 10) || 50);
+      document.querySelectorAll('.js-page-size').forEach(sel => { sel.value = String(PAGE_SIZE); });
+      CURRENT_PAGE = 1;
+      renderList();
+    }
     function changePage(delta) { CURRENT_PAGE = Math.max(1, CURRENT_PAGE + delta); renderList(); }
 
     async function loadThreats() {
@@ -1425,18 +1445,13 @@
       const pageRows = rows.slice(startIdx, startIdx + PAGE_SIZE);
 
       document.getElementById('matchCount').textContent = `${totalFiltered} of ${ALL_THREATS.length}`;
-      const infoEl = document.getElementById('pagerInfo');
-      if (infoEl) {
-        infoEl.textContent = totalFiltered
-          ? `Showing ${startIdx + 1}-${startIdx + pageRows.length} of ${totalFiltered}`
-          : 'Showing 0 of 0';
-      }
-      const indEl = document.getElementById('pageIndicator');
-      if (indEl) indEl.textContent = `Page ${CURRENT_PAGE} of ${totalPages}`;
-      const prevBtn = document.getElementById('prevPageBtn');
-      const nextBtn = document.getElementById('nextPageBtn');
-      if (prevBtn) prevBtn.disabled = CURRENT_PAGE <= 1;
-      if (nextBtn) nextBtn.disabled = CURRENT_PAGE >= totalPages;
+      const infoText = totalFiltered
+        ? `Showing ${startIdx + 1}-${startIdx + pageRows.length} of ${totalFiltered}`
+        : 'Showing 0 of 0';
+      document.querySelectorAll('.js-pager-info').forEach(el => { el.textContent = infoText; });
+      document.querySelectorAll('.js-page-indicator').forEach(el => { el.textContent = `Page ${CURRENT_PAGE} of ${totalPages}`; });
+      document.querySelectorAll('.js-prev-page').forEach(btn => { btn.disabled = CURRENT_PAGE <= 1; });
+      document.querySelectorAll('.js-next-page').forEach(btn => { btn.disabled = CURRENT_PAGE >= totalPages; });
 
       const tbody = document.getElementById('threatTbody');
       if (!pageRows.length) {
