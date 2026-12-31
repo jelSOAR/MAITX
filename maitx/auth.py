@@ -174,6 +174,7 @@ class MAISPAuthStore:
             "upstream_url": os.environ.get("MAITX_UPSTREAM_URL") or os.environ.get("MAISP_UPSTREAM_URL", "https://jelsoar.com/api/v1/maitx/threats"),
             "sharing_mode": "pull_only",
             "sync_interval_hours": os.environ.get("MAITX_SYNC_INTERVAL_HOURS", "6"),
+            "sync_times": os.environ.get("MAITX_SYNC_TIMES", ""),
             "peer_urls": "[]",
             "last_sync_at": "0",
             "last_sync_count": "0",
@@ -229,7 +230,7 @@ class MAISPAuthStore:
             "require_login", "enforce_mfa", "public_feeds",
             "saml_enabled", "saml_idp_entity_id", "saml_sso_url", "saml_x509_cert", "saml_role_attr",
             "oidc_enabled", "oidc_issuer", "oidc_client_id", "oidc_role_claim",
-            "upstream_url", "sharing_mode", "sync_interval_hours", "peer_urls", "last_sync_at", "last_sync_count",
+            "upstream_url", "sharing_mode", "sync_interval_hours", "sync_times", "peer_urls", "last_sync_at", "last_sync_count",
         ]
         out: dict[str, Any] = {}
         for k in keys:
@@ -253,12 +254,12 @@ class MAISPAuthStore:
             "require_login", "enforce_mfa", "public_feeds",
             "saml_enabled", "saml_idp_entity_id", "saml_sso_url", "saml_x509_cert", "saml_role_attr",
             "oidc_enabled", "oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_role_claim",
-            "upstream_url", "sharing_mode", "sync_interval_hours", "peer_urls",
+            "upstream_url", "sharing_mode", "sync_interval_hours", "sync_times", "peer_urls",
         }
         for k, v in patch.items():
             if k not in allowed:
                 continue
-            if k == "sharing_mode" and v not in ("pull_only", "bidirectional", "airgapped"):
+            if k == "sharing_mode" and v not in ("pull_only", "push_only", "bidirectional", "airgapped"):
                 continue
             if k in ("require_login", "enforce_mfa", "public_feeds", "saml_enabled", "oidc_enabled"):
                 self.set_setting(k, "true" if bool(v) else "false")
@@ -271,6 +272,16 @@ class MAISPAuthStore:
                 except Exception:
                     hrs = 6
                 self.set_setting(k, str(hrs))
+            elif k == "sync_times":
+                # Validate comma-separated HH:MM UTC times
+                valid_times = []
+                for part in str(v or "").split(","):
+                    p = part.strip()
+                    if len(p) == 5 and p[2] == ":":
+                        hh, mm = p.split(":", 1)
+                        if hh.isdigit() and mm.isdigit() and 0 <= int(hh) <= 23 and 0 <= int(mm) <= 59:
+                            valid_times.append(f"{int(hh):02d}:{int(mm):02d}")
+                self.set_setting(k, ", ".join(sorted(set(valid_times))))
             elif k == "oidc_client_secret":
                 if str(v or "").strip():
                     self.set_setting(k, str(v).strip())

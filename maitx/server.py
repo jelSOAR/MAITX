@@ -198,8 +198,11 @@ def _validate_outbound_url(url: str) -> tuple[bool, str]:
 def _sync_from_feeds(full: bool = False) -> dict:
     auth = _get_auth()
     cfg = auth.get_admin_settings()
-    if cfg.get("sharing_mode") == "airgapped":
+    mode_cfg = cfg.get("sharing_mode") or "pull_only"
+    if mode_cfg == "airgapped":
         return {"ok": True, "imported": 0, "mode": "airgapped", "message": "Air-gapped mode enabled; external sync skipped."}
+    if mode_cfg == "push_only":
+        return {"ok": True, "imported": 0, "mode": "push_only", "message": "Outbound-only mode enabled; inbound pull skipped."}
     urls = []
     if cfg.get("upstream_url"):
         urls.append(cfg["upstream_url"])
@@ -249,6 +252,29 @@ def _sync_from_feeds(full: bool = False) -> dict:
     }
 
 
+def _seconds_until_next_sync_time(sync_times_str: str) -> float | None:
+    """Return seconds until the next configured HH:MM UTC sync time, or None if none configured."""
+    times = []
+    for part in (sync_times_str or "").split(","):
+        p = part.strip()
+        if len(p) == 5 and p[2] == ":":
+            hh, mm = p.split(":", 1)
+            if hh.isdigit() and mm.isdigit() and 0 <= int(hh) <= 23 and 0 <= int(mm) <= 59:
+                times.append((int(hh), int(mm)))
+    if not times:
+        return None
+    now = datetime.datetime.now(datetime.timezone.utc)
+    best: float | None = None
+    for hh, mm in times:
+        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        if target <= now + datetime.timedelta(seconds=5):
+            target += datetime.timedelta(days=1)
+        delta = (target - now).total_seconds()
+        if best is None or delta < best:
+            best = delta
+    return best
+
+
 async def _recurring_sync_loop() -> None:
     """Background watermark-delta sync scheduler for standalone local MAITX nodes."""
     # Optional initial bootstrap/delta sync on startup
@@ -268,16 +294,21 @@ async def _recurring_sync_loop() -> None:
         try:
             cfg = _get_auth().get_admin_settings()
             hours = int(cfg.get("sync_interval_hours") or 0)
-            sleep_sec = max(300, hours * 3600) if hours > 0 else 3600
+            next_tod = _seconds_until_next_sync_time(cfg.get("sync_times") or "")
+            if next_tod is not None:
+                sleep_sec = max(60.0, next_tod)
+            else:
+                sleep_sec = max(300.0, hours * 3600.0) if hours > 0 else 3600.0
         except Exception:
             hours = 6
-            sleep_sec = 6 * 3600
+            next_tod = None
+            sleep_sec = 6 * 3600.0
         await asyncio.sleep(sleep_sec)
-        if hours <= 0:
+        if hours <= 0 and next_tod is None:
             continue
         try:
             res = await asyncio.to_thread(_sync_from_feeds)
-            if res.get("mode") != "airgapped":
+            if res.get("mode") not in ("airgapped", "push_only"):
                 print(
                     f"[MAITX] Scheduled {res.get('mode')} sync ({res.get('since') or 'bootstrap'} -> {res.get('until')}): "
                     f"imported {res.get('imported', 0)} records.",

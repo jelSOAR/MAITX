@@ -284,7 +284,7 @@
           <span class="nav-count" id="navQueueCount">0</span>
         </button>
         <button type="button" class="nav-item" id="tabSyncBtn" data-tab="sync" style="display:none;" onclick="switchTab('sync', this)">
-          <span>Sync &amp; Peers</span>
+          <span>Sync Schedule</span>
         </button>
       </div>
 
@@ -402,8 +402,7 @@
           <div id="connectorsBox" class="flat-section" style="display:none;">
             <div class="flat-head">
               <div>
-                <h2>External Threat Intel Connectors (Outbound)</h2>
-                <p>Connect MAITX to third-party feeds and APIs where the external source issues the key (URLhaus, VirusTotal, AlienVault OTX, AbuseIPDB, CISA KEV, Feodo Tracker, or custom REST).</p>
+                <h2>External Threat Intel Connectors</h2>
               </div>
               <button type="button" class="btn btn-primary" id="addConnectorBtn" style="display:none;" onclick="openModal('addConnectorModal')">+ Add Connector</button>
             </div>
@@ -415,6 +414,22 @@
                 </thead>
                 <tbody id="connectorsTbody"><tr><td colspan="6" style="color:var(--muted);">Loading connectors...</td></tr></tbody>
               </table>
+            </div>
+          </div>
+
+          <div id="maitxPeersBox" class="flat-section" style="display:none;">
+            <div class="flat-head">
+              <div>
+                <h2>MAITX Hub &amp; Peer Connections</h2>
+              </div>
+            </div>
+            <label class="field-lbl">Upstream MAITX Hub URL</label>
+            <input id="cfgUpstreamUrl" class="field" type="text" placeholder="https://jelsoar.com/api/v1/maitx/threats">
+            <label class="field-lbl">Trusted Peer MAITX Node URLs (one per line)</label>
+            <textarea id="cfgPeerUrls" class="field" rows="3" placeholder="https://maitx.partner-org.example/api/v1/maitx/threats"></textarea>
+            <div style="margin-top:12px; display:flex; align-items:center; gap:10px;">
+              <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Connections</button>
+              <span id="peersSaveMsg" style="font-size:0.79rem; color:var(--accent);"></span>
             </div>
           </div>
 
@@ -562,14 +577,14 @@
         </div>
       </section>
 
-      <!-- Panel: Sync & Peers (Editor+ trigger, Admin edit) -->
+      <!-- Panel: Sync Schedule (Editor+ trigger, Admin schedule config) -->
       <section id="panel-sync" class="panel">
         <div class="workspace-pad">
           <div class="flat-section">
             <div class="flat-head">
               <div>
-                <h2>Federation &amp; Feed Sync</h2>
-                <p id="syncStatusLine">Pull verified community intel, peer with trusted orgs, or operate 100% air-gapped.</p>
+                <h2>Sync Schedule &amp; Direction</h2>
+                <p id="syncStatusLine">Configure automated watermark delta sync intervals, preferred UTC run times, and sync direction.</p>
               </div>
               <div style="display:flex; gap:8px;">
                 <a class="btn" href="/api/v1/maitx/exports/kpkg">Export Offline .kpkg</a>
@@ -579,22 +594,30 @@
             <div id="syncConfigWrap">
               <div class="grid-2">
                 <div>
-                  <label class="field-lbl">Sharing Mode</label>
+                  <label class="field-lbl">Sync Direction</label>
                   <select id="cfgSharingMode" class="field">
-                    <option value="pull_only">Pull Only (Receive from Upstream/Peers)</option>
-                    <option value="bidirectional">Bidirectional (Pull &amp; Share Sanitized Findings)</option>
-                    <option value="airgapped">Air-Gapped (No External Network Sync)</option>
+                    <option value="pull_only">Inbound Only (Pull from Hub, Peers &amp; Connectors)</option>
+                    <option value="push_only">Outbound Only (Share Sanitized Findings Out)</option>
+                    <option value="bidirectional">Bidirectional (Inbound Pull &amp; Outbound Sharing)</option>
+                    <option value="airgapped">Air-Gapped (Offline — Manual .kpkg Only)</option>
                   </select>
                 </div>
                 <div>
-                  <label class="field-lbl">Upstream MAITX Feed URL</label>
-                  <input id="cfgUpstreamUrl" class="field" type="text" placeholder="https://jelsoar.com/api/maitx/feed.json">
+                  <label class="field-lbl">Sync Interval</label>
+                  <select id="cfgSyncInterval" class="field">
+                    <option value="1">Every 1 hour</option>
+                    <option value="3">Every 3 hours</option>
+                    <option value="6">Every 6 hours</option>
+                    <option value="12">Every 12 hours</option>
+                    <option value="24">Daily (Every 24 hours)</option>
+                    <option value="0">Manual Only (Scheduled Sync Disabled)</option>
+                  </select>
                 </div>
               </div>
-              <label class="field-lbl">Trusted Peer Node Feed URLs (one per line)</label>
-              <textarea id="cfgPeerUrls" class="field" rows="3" placeholder="https://maisp.partner-org.local/api/maitx/feed.json"></textarea>
+              <label class="field-lbl">Preferred Sync Times — UTC (optional, comma-separated HH:MM, e.g. <code>00:00, 06:00, 12:00, 18:00</code>)</label>
+              <input id="cfgSyncTimes" class="field" type="text" placeholder="Leave blank to run on the interval above, or enter UTC times like 02:00, 14:00">
               <div style="margin-top:12px; display:flex; align-items:center; gap:10px;">
-                <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Sync Settings</button>
+                <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Schedule</button>
                 <span id="syncSaveMsg" style="font-size:0.79rem; color:var(--accent);"></span>
               </div>
             </div>
@@ -1017,6 +1040,7 @@
             document.getElementById('adminNavGroup').style.display = 'block';
             document.getElementById('tabAdminBtn').style.display = 'flex';
             document.getElementById('apiKeysAdminBox').style.display = 'block';
+            document.getElementById('maitxPeersBox').style.display = 'block';
             document.getElementById('addConnectorBtn').style.display = 'inline-flex';
           } else {
             document.getElementById('syncConfigWrap').style.display = 'none';
@@ -1640,8 +1664,14 @@
       if (sRes.ok) {
         const s = await sRes.json();
         document.getElementById('cfgSharingMode').value = s.sharing_mode || 'pull_only';
+        document.getElementById('cfgSyncInterval').value = String(s.sync_interval_hours ?? 6);
+        document.getElementById('cfgSyncTimes').value = s.sync_times || '';
         document.getElementById('cfgUpstreamUrl').value = s.upstream_url || '';
         document.getElementById('cfgPeerUrls').value = (s.peer_urls || []).join('\n');
+        if (s.last_sync_at) {
+          const dt = new Date(s.last_sync_at * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
+          document.getElementById('syncStatusLine').textContent = `Last sync: ${dt} (${s.last_sync_count || 0} record(s) imported) · Mode: ${s.sharing_mode || 'pull_only'}`;
+        }
         document.getElementById('cfgRequireLogin').checked = !!s.require_login;
         document.getElementById('cfgEnforceMfa').checked = !!s.enforce_mfa;
         document.getElementById('cfgPublicFeeds').checked = !!s.public_feeds;
@@ -1697,6 +1727,8 @@
     async function saveAdminSettings() {
       const payload = {
         sharing_mode: document.getElementById('cfgSharingMode').value,
+        sync_interval_hours: parseInt(document.getElementById('cfgSyncInterval').value, 10),
+        sync_times: document.getElementById('cfgSyncTimes').value.trim(),
         upstream_url: document.getElementById('cfgUpstreamUrl').value.trim(),
         peer_urls: document.getElementById('cfgPeerUrls').value.split('\n').map(s => s.trim()).filter(Boolean),
         require_login: document.getElementById('cfgRequireLogin').checked,
@@ -1719,6 +1751,8 @@
       if (res.ok) {
         document.getElementById('ssoSaveMsg').textContent = 'Saved.';
         document.getElementById('syncSaveMsg').textContent = 'Saved.';
+        const pm = document.getElementById('peersSaveMsg');
+        if (pm) pm.textContent = 'Saved.';
       }
     }
 
