@@ -87,21 +87,37 @@ def _current_user(request: Request) -> dict | None:
     return _get_auth().verify_session_token(token)
 
 
-def _has_valid_api_key(request: Request) -> bool:
+_API_SCOPE_TO_ROLE = {"read_only": "user", "read_write": "editor", "admin": "admin"}
+
+
+def _resolve_api_key(request: Request) -> dict | None:
     hdr = (request.headers.get("x-api-key") or "").strip()
     auth = (request.headers.get("authorization") or "").strip()
     bearer = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
     candidate = hdr or bearer
     if not candidate:
-        return False
+        return None
     if MAISP_API_KEY and candidate == MAISP_API_KEY:
-        return True
-    return _get_auth().verify_api_key(candidate) is not None
+        return {"id": 0, "name": "env-api-key", "scope": "admin", "issued_by": "env"}
+    return _get_auth().verify_api_key(candidate)
+
+
+def _has_valid_api_key(request: Request) -> bool:
+    return _resolve_api_key(request) is not None
 
 
 def _require_role(request: Request, min_role: str = "user") -> tuple[dict | None, JSONResponse | None]:
-    if _has_valid_api_key(request):
-        return {"id": 0, "email": "api-key", "display_name": "API Key", "role": "admin", "mfa_enabled": False}, None
+    kinfo = _resolve_api_key(request)
+    if kinfo is not None:
+        scope = kinfo.get("scope") or "read_only"
+        mapped_role = _API_SCOPE_TO_ROLE.get(scope, "user")
+        if ROLE_RANK.get(mapped_role, 0) < ROLE_RANK.get(min_role, 1):
+            req_scope = "admin" if min_role == "admin" else ("read_write" if min_role == "editor" else "read_only")
+            return None, JSONResponse(
+                {"error": f"API key permission '{scope}' is insufficient for this endpoint; requires '{req_scope}' or higher."},
+                status_code=403,
+            )
+        return {"id": 0, "email": f"apikey:{kinfo.get('name', 'key')}", "display_name": kinfo.get("name", "API Key"), "role": mapped_role, "mfa_enabled": False}, None
     user = _current_user(request)
     if not user:
         return None, JSONResponse({"error": "Authentication required."}, status_code=401)
@@ -555,16 +571,32 @@ async def ep_admin_issue_api_key(request: Request):
     res = _get_auth().issue_api_key(
         name=str(body.get("name") or ""),
         issued_by=str(acting.get("email") or "admin"),
+        scope=str(body.get("scope") or "read_only"),
     )
     return JSONResponse(res, status_code=201 if res.get("ok") else 400)
 
 
-async def ep_admin_revoke_api_key(request: Request):
-    _u, err = _require_role(request, "admin")
+async def ep_admin_update_api_key(request: Request):
+    acting, err = _require_role(request, "admin")
     if err:
         return err
     kid = int(request.path_params["kid"])
-    res = _get_auth().revoke_api_key(kid)
+    body = await request.json()
+    res = _get_auth().update_api_key(
+        kid,
+        name=body.get("name") if "name" in body else None,
+        scope=body.get("scope") if "scope" in body else None,
+        updated_by=str(acting.get("email") or "admin"),
+    )
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+async def ep_admin_revoke_api_key(request: Request):
+    acting, err = _require_role(request, "admin")
+    if err:
+        return err
+    kid = int(request.path_params["kid"])
+    res = _get_auth().revoke_api_key(kid, revoked_by=str(acting.get("email") or "admin"))
     return JSONResponse(res, status_code=200 if res.get("ok") else 404)
 
 
@@ -1031,11 +1063,10 @@ async def ep_export_kpkg(request: Request):
 
 
 async def ep_import_kpkg(request: Request):
-    """Import an offline .kpkg threat bundle into an air-gapped local MAITX node (editor/admin or API key)."""
-    if not _has_valid_api_key(request):
-        _u, err = _require_role(request, "editor")
-        if err:
-            return err
+    """Import an offline .kpkg threat bundle into an air-gapped local MAITX node (editor/admin or read_write+ API key)."""
+    _u, err = _require_role(request, "editor")
+    if err:
+        return err
     try:
         pack = await request.json()
     except Exception:
@@ -1138,6 +1169,7 @@ _base_routes = [
     Route("/api/v1/maisp/admin/settings", endpoint=ep_admin_put_settings, methods=["PUT"]),
     Route("/api/v1/maisp/admin/api-keys", endpoint=ep_admin_list_api_keys, methods=["GET"]),
     Route("/api/v1/maisp/admin/api-keys", endpoint=ep_admin_issue_api_key, methods=["POST"]),
+    Route("/api/v1/maisp/admin/api-keys/{kid:int}", endpoint=ep_admin_update_api_key, methods=["PATCH"]),
     Route("/api/v1/maisp/admin/api-keys/{kid:int}", endpoint=ep_admin_revoke_api_key, methods=["DELETE"]),
     Route("/api/v1/maisp/connectors", endpoint=ep_list_connectors, methods=["GET"]),
     Route("/api/v1/maisp/connectors", endpoint=ep_create_connector, methods=["POST"]),

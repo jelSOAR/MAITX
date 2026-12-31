@@ -123,8 +123,11 @@ class MAISPAuthStore:
                     name TEXT NOT NULL,
                     key_prefix TEXT NOT NULL,
                     key_hash TEXT NOT NULL UNIQUE,
+                    scope TEXT NOT NULL DEFAULT 'read_only',
                     issued_at INTEGER NOT NULL,
                     issued_by TEXT NOT NULL DEFAULT '',
+                    updated_by TEXT NOT NULL DEFAULT '',
+                    updated_at INTEGER NOT NULL DEFAULT 0,
                     last_used_at INTEGER NOT NULL DEFAULT 0,
                     revoked INTEGER NOT NULL DEFAULT 0
                 );
@@ -180,6 +183,14 @@ class MAISPAuthStore:
             "last_sync_count": "0",
         }
         with self._conn() as con:
+            # Safe schema migration for existing standalone DBs upgrading to scoped API keys
+            existing_cols = {r["name"] for r in con.execute("PRAGMA table_info(api_keys)").fetchall()}
+            if "scope" not in existing_cols:
+                con.execute("ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'read_write'")
+            if "updated_by" not in existing_cols:
+                con.execute("ALTER TABLE api_keys ADD COLUMN updated_by TEXT NOT NULL DEFAULT ''")
+            if "updated_at" not in existing_cols:
+                con.execute("ALTER TABLE api_keys ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
             for k, v in defaults.items():
                 con.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
             row = con.execute("SELECT COUNT(*) AS c FROM users").fetchone()
@@ -376,55 +387,77 @@ class MAISPAuthStore:
                 return {"ok": False, "error": "User not found."}
         return {"ok": True}
 
-    # --- Admin-Only API Keys ---
+    # --- Admin-Only Scoped API Keys ---
+    VALID_API_SCOPES = ("read_only", "read_write", "admin")
+
+    def _api_key_dict(self, r: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": int(r["id"]),
+            "name": r["name"],
+            "key_prefix": r["key_prefix"],
+            "scope": r["scope"] if "scope" in r.keys() and r["scope"] else "read_only",
+            "issued_at": int(r["issued_at"]),
+            "issued_by": r["issued_by"],
+            "updated_by": (r["updated_by"] if "updated_by" in r.keys() else "") or r["issued_by"],
+            "updated_at": int((r["updated_at"] if "updated_at" in r.keys() else 0) or r["issued_at"]),
+            "last_used_at": int(r["last_used_at"] or 0),
+            "revoked": bool(r["revoked"]),
+        }
+
     def list_api_keys(self) -> list[dict[str, Any]]:
         with self._conn() as con:
             rows = con.execute("SELECT * FROM api_keys ORDER BY id DESC").fetchall()
-            return [
-                {
-                    "id": int(r["id"]),
-                    "name": r["name"],
-                    "key_prefix": r["key_prefix"],
-                    "issued_at": int(r["issued_at"]),
-                    "issued_by": r["issued_by"],
-                    "last_used_at": int(r["last_used_at"] or 0),
-                    "revoked": bool(r["revoked"]),
-                }
-                for r in rows
-            ]
+            return [self._api_key_dict(r) for r in rows]
 
-    def issue_api_key(self, name: str, issued_by: str) -> dict[str, Any]:
+    def issue_api_key(self, name: str, issued_by: str, scope: str = "read_only") -> dict[str, Any]:
         clean_name = (name or "").strip()
         if not clean_name:
             return {"ok": False, "error": "API key name is required."}
+        clean_scope = (scope or "read_only").strip().lower()
+        if clean_scope not in self.VALID_API_SCOPES:
+            return {"ok": False, "error": f"Invalid scope '{scope}'. Must be one of: {', '.join(self.VALID_API_SCOPES)}."}
         raw_key = "maitx_live_" + secrets.token_urlsafe(24)
         key_prefix = raw_key[:18] + "..."
         key_hash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
         now = int(time.time())
         with self._conn() as con:
             cur = con.execute(
-                """INSERT INTO api_keys (name, key_prefix, key_hash, issued_at, issued_by, last_used_at, revoked)
-                   VALUES (?, ?, ?, ?, ?, 0, 0)""",
-                (clean_name, key_prefix, key_hash, now, issued_by),
+                """INSERT INTO api_keys (name, key_prefix, key_hash, scope, issued_at, issued_by, updated_by, updated_at, last_used_at, revoked)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0)""",
+                (clean_name, key_prefix, key_hash, clean_scope, now, issued_by, issued_by, now),
             )
-            kid = int(cur.lastrowid)
-        return {
-            "ok": True,
-            "api_key": raw_key,
-            "key": {
-                "id": kid,
-                "name": clean_name,
-                "key_prefix": key_prefix,
-                "issued_at": now,
-                "issued_by": issued_by,
-                "last_used_at": 0,
-                "revoked": False,
-            },
-        }
+            row = con.execute("SELECT * FROM api_keys WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+        return {"ok": True, "api_key": raw_key, "key": self._api_key_dict(row)}
 
-    def revoke_api_key(self, key_id: int) -> dict[str, Any]:
+    def update_api_key(self, key_id: int, *, name: str | None = None, scope: str | None = None, updated_by: str = "admin") -> dict[str, Any]:
         with self._conn() as con:
-            cur = con.execute("UPDATE api_keys SET revoked = 1 WHERE id = ?", (int(key_id),))
+            row = con.execute("SELECT * FROM api_keys WHERE id = ?", (int(key_id),)).fetchone()
+            if not row:
+                return {"ok": False, "error": "API key not found."}
+            if bool(row["revoked"]):
+                return {"ok": False, "error": "Cannot edit a revoked API key."}
+            new_name = (name.strip() if name is not None and name.strip() else row["name"])
+            new_scope = (scope.strip().lower() if scope is not None and scope.strip() else (row["scope"] or "read_only"))
+            if new_scope not in self.VALID_API_SCOPES:
+                return {"ok": False, "error": f"Invalid scope '{scope}'. Must be one of: {', '.join(self.VALID_API_SCOPES)}."}
+            now = int(time.time())
+            con.execute(
+                "UPDATE api_keys SET name = ?, scope = ?, updated_by = ?, updated_at = ? WHERE id = ?",
+                (new_name, new_scope, updated_by or "admin", now, int(key_id)),
+            )
+            updated = con.execute("SELECT * FROM api_keys WHERE id = ?", (int(key_id),)).fetchone()
+        return {"ok": True, "key": self._api_key_dict(updated)}
+
+    def revoke_api_key(self, key_id: int, revoked_by: str = "") -> dict[str, Any]:
+        now = int(time.time())
+        with self._conn() as con:
+            if revoked_by:
+                cur = con.execute(
+                    "UPDATE api_keys SET revoked = 1, updated_by = ?, updated_at = ? WHERE id = ?",
+                    (revoked_by, now, int(key_id)),
+                )
+            else:
+                cur = con.execute("UPDATE api_keys SET revoked = 1, updated_at = ? WHERE id = ?", (now, int(key_id)))
             if cur.rowcount == 0:
                 return {"ok": False, "error": "API key not found."}
         return {"ok": True}
@@ -440,7 +473,12 @@ class MAISPAuthStore:
                 return None
             if now - int(row["last_used_at"] or 0) >= 60:
                 con.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now, int(row["id"])))
-            return {"id": int(row["id"]), "name": row["name"], "issued_by": row["issued_by"]}
+            return {
+                "id": int(row["id"]),
+                "name": row["name"],
+                "scope": (row["scope"] if "scope" in row.keys() and row["scope"] else "read_only"),
+                "issued_by": row["issued_by"],
+            }
 
     # --- Outbound External API Connectors (URLhaus, VirusTotal, OTX, CISA KEV, etc.) ---
     def _connector_dict(self, row: sqlite3.Row, include_secret: bool = False) -> dict[str, Any]:
