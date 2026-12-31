@@ -254,6 +254,179 @@ def sync_urlhaus_optional(hub: MAISPHubEngine, limit: int = 12) -> int:
     return count
 
 
+def _correlate_or_ingest_ip_list(
+    hub: MAISPHubEngine,
+    ips: list[str],
+    *,
+    source_id: str,
+    title: str,
+    summary: str,
+    playbook: str,
+    mitre_attack: list[str],
+    severity: str = "high",
+    max_novel: int = 35,
+) -> int:
+    """Cross-correlate IPs against existing MAITX records first (boosting multi-source sightings/confidence),
+    then ingest remaining novel IPs cleanly without creating duplicates."""
+    from maitx.v1 import corroborate_threat_v1, format_maisp_v1_record
+
+    idx = hub.get_lookup_index(format_maisp_v1_record)
+    exact_map = idx.get("exact_ioc_map") or {}
+    corroborated_rids: set[int] = set()
+    novel_ips: list[str] = []
+    seen: set[str] = set()
+
+    for raw_ip in ips:
+        ip = raw_ip.strip()
+        if not ip or ip in seen:
+            continue
+        seen.add(ip)
+        hits = exact_map.get(ip.lower())
+        if hits:
+            for rid, _tag in hits:
+                if rid not in corroborated_rids:
+                    corroborated_rids.add(rid)
+                    corroborate_threat_v1(hub, int(rid), org_key=source_id, can_promote=True)
+        elif len(novel_ips) < max_novel:
+            novel_ips.append(ip)
+
+    count = len(corroborated_rids)
+    if novel_ips:
+        ok = _upsert_verified(hub, {
+            "title": title,
+            "threat_class": "malware",
+            "severity": severity,
+            "tlp": "TLP:CLEAR",
+            "summary": summary,
+            "iocs": [{"type": "ip", "value": ip} for ip in novel_ips],
+            "mitre_attack": mitre_attack,
+            "containment_playbook": playbook,
+        }, org_id=source_id)
+        if ok:
+            count += 1
+    return count
+
+
+def sync_malwarebazaar_optional(hub: MAISPHubEngine, limit: int = 12) -> int:
+    """Pull recent malware SHA-256 hashes from abuse.ch MalwareBazaar (uses existing abuse_ch key)."""
+    auth_key = _get_abusech_key()
+    if not auth_key:
+        return 0
+    import urllib.parse
+    form = urllib.parse.urlencode({"query": "get_recent", "selector": "100"}).encode("utf-8")
+    req = urllib.request.Request(
+        "https://mb-api.abuse.ch/api/v1/",
+        data=form,
+        method="POST",
+        headers={"Auth-Key": auth_key, "User-Agent": "MAITX-Hub-Sync/1.0", "Content-Type": "application/x-www-form-urlencoded"},
+    )
+    with urllib.request.urlopen(req, timeout=20) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+    rows = data.get("data") if isinstance(data, dict) else []
+    if not isinstance(rows, list):
+        return 0
+    grouped: dict[str, list[str]] = {}
+    for item in rows:
+        sha = str(item.get("sha256_hash") or "").strip().lower()
+        sig = str(item.get("signature") or (item.get("tags") or ["Malware"])[0] if isinstance(item.get("tags"), list) and item.get("tags") else "Malware").strip()
+        if len(sha) == 64:
+            grouped.setdefault(sig, [])
+            if sha not in grouped[sig] and len(grouped[sig]) < 10:
+                grouped[sig].append(sha)
+    count = 0
+    for sig, hashes in list(grouped.items())[:limit]:
+        ok = _upsert_verified(hub, {
+            "title": f"MalwareBazaar Active Payload Hashes: {sig}",
+            "threat_class": "malware",
+            "severity": "high",
+            "tlp": "TLP:CLEAR",
+            "summary": f"Recent active {sig} malware SHA-256 file hashes verified by abuse.ch MalwareBazaar.",
+            "iocs": [{"type": "sha256", "value": h} for h in hashes],
+            "mitre_attack": ["T1204", "T1105"],
+            "containment_playbook": "Block listed SHA-256 hashes in EDR/AV policies and hunt historical endpoint telemetry for execution.",
+        }, org_id="osint:malwarebazaar")
+        if ok:
+            count += 1
+    return count
+
+
+def sync_sslbl(hub: MAISPHubEngine) -> int:
+    """Pull abuse.ch SSLBL malicious C2 IPs (zero key) and cross-correlate against existing MAITX records."""
+    raw = _http_get_text("https://sslbl.abuse.ch/blacklist/sslipblacklist.csv")
+    ips: list[str] = []
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        parts = [p.strip() for p in s.split(",")]
+        if len(parts) >= 2 and re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", parts[1]):
+            ips.append(parts[1])
+    return _correlate_or_ingest_ip_list(
+        hub,
+        ips,
+        source_id="osint:sslbl",
+        title="abuse.ch SSLBL Malicious TLS C2 Infrastructure",
+        summary="Active botnet and RAT C2 server IPs associated with malicious SSL/TLS certificates tracked by abuse.ch SSLBL.",
+        playbook="Block listed C2 IPs at perimeter firewall EDL and alert on outbound TLS connections to these endpoints.",
+        mitre_attack=["T1071", "T1573"],
+        severity="high",
+        max_novel=35,
+    )
+
+
+def sync_openphish(hub: MAISPHubEngine, limit: int = 30) -> int:
+    """Pull active phishing URLs from OpenPhish Community Feed (zero key)."""
+    raw = _http_get_text("https://openphish.com/feed.txt")
+    urls = [ln.strip() for ln in raw.splitlines() if ln.strip().startswith(("http://", "https://"))][:limit]
+    if not urls:
+        return 0
+    ok = _upsert_verified(hub, {
+        "title": "OpenPhish Active Credential-Harvesting Phishing URLs",
+        "threat_class": "malware",
+        "severity": "high",
+        "tlp": "TLP:CLEAR",
+        "summary": "Live active phishing and credential-harvesting URLs curated by the OpenPhish Community Feed.",
+        "iocs": [{"type": "url", "value": u} for u in urls],
+        "mitre_attack": ["T1566.002", "T1056"],
+        "containment_playbook": "Block listed phishing URLs in secure web gateways and mail filters; reset credentials for any exposed users.",
+    }, org_id="osint:openphish")
+    return 1 if ok else 0
+
+
+def sync_cinsscore(hub: MAISPHubEngine) -> int:
+    """Pull CINSscore CI Army active attacker IPs (zero key) and cross-correlate against existing MAITX records."""
+    raw = _http_get_text("https://cinsscore.com/list/ci-badguys.txt")
+    ips = [ln.strip() for ln in raw.splitlines() if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", ln.strip())]
+    return _correlate_or_ingest_ip_list(
+        hub,
+        ips,
+        source_id="osint:cinsscore",
+        title="CINSscore CI Army Active Malicious Host IPs",
+        summary="High-confidence active attacker IPs curated by CINSscore CI Army from global Sentinel sensor telemetry.",
+        playbook="Apply perimeter firewall EDL blocking and correlate inbound/outbound SIEM flows against listed hosts.",
+        mitre_attack=["T1595", "T1190"],
+        severity="medium",
+        max_novel=35,
+    )
+
+
+def sync_emerging_threats(hub: MAISPHubEngine) -> int:
+    """Pull Proofpoint Emerging Threats Compromised IPs (zero key) and cross-correlate against existing MAITX records."""
+    raw = _http_get_text("https://rules.emergingthreats.net/blockrules/compromised-ips.txt")
+    ips = [ln.strip() for ln in raw.splitlines() if re.match(r"^\d{1,3}(?:\.\d{1,3}){3}$", ln.strip())]
+    return _correlate_or_ingest_ip_list(
+        hub,
+        ips,
+        source_id="osint:emerging_threats",
+        title="Proofpoint Emerging Threats Actively Compromised Host IPs",
+        summary="Actively compromised and hostile IP addresses published by Proofpoint Emerging Threats Open.",
+        playbook="Block listed IPs at perimeter firewall EDL and inspect internal hosts communicating with these addresses.",
+        mitre_attack=["T1071", "T1190"],
+        severity="medium",
+        max_novel=35,
+    )
+
+
 def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
     """Run all Layer-A OSINT + MITRE ATLAS pullers synchronously and return a summary."""
     target_hub = hub or MAISPHubEngine()
@@ -265,6 +438,11 @@ def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
         ("mitre_atlas", sync_mitre_atlas_cases),
         ("threatfox", sync_threatfox_optional),
         ("urlhaus", sync_urlhaus_optional),
+        ("malwarebazaar", sync_malwarebazaar_optional),
+        ("sslbl", sync_sslbl),
+        ("openphish", sync_openphish),
+        ("cinsscore", sync_cinsscore),
+        ("emerging_threats", sync_emerging_threats),
     ]:
         try:
             n = fn(target_hub)

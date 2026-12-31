@@ -1387,7 +1387,7 @@
             <div class="section-lbl">Metadata</div>
             <div class="kv-grid">
               <div class="kv-k">Confidence</div><div>${r.confidence}%</div>
-              <div class="kv-k">Sightings</div><div>${r.sightings}</div>
+              <div class="kv-k">Sightings</div><div>${r.sightings}${r.source_count >= 2 ? ` <span class="cat-badge" style="margin-left:6px; border-color:rgba(16,185,129,0.45); color:var(--accent);">Corroborated by ${r.source_count} sources</span>` : ''}</div>
               <div class="kv-k">Status</div><div>${esc(r.status)}</div>
               <div class="kv-k">MITRE ATT&amp;CK</div><div>${esc((r.mitre.attack||[]).join(', ') || 'None')}</div>
               <div class="kv-k">MITRE ATLAS</div><div>${esc((r.mitre.atlas||[]).join(', ') || 'None')}</div>

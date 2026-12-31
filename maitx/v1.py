@@ -62,6 +62,7 @@ def format_maisp_v1_record(rec: Dict[str, Any]) -> Dict[str, Any]:
     base_conf = 80 if status == "verified" else 45
     confidence = min(99, base_conf + min(19, max(0, sightings - 1) * 5))
     year = _iso_utc(rec.get("created_at"))[:4]
+    source_count = max(1, int(rec.get("corroborating_orgs") or 1))
     return {
         "schema": MAISP_SCHEMA_VERSION,
         "id": f"MAITX-{year}-{rid:04d}",
@@ -73,6 +74,8 @@ def format_maisp_v1_record(rec: Dict[str, Any]) -> Dict[str, Any]:
         "status": status,
         "confidence": confidence,
         "sightings": sightings,
+        "source_count": source_count,
+        "multi_source_corroborated": source_count >= 2,
         "what_happened": rec.get("summary", ""),
         "indicators": rec.get("iocs") if isinstance(rec.get("iocs"), list) else [],
         "mitre": {
