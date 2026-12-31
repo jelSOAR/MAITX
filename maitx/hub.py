@@ -349,6 +349,43 @@ def sanitize_hub_record(raw: dict[str, Any]) -> tuple[dict[str, Any], int]:
     }, redactions
 
 
+_HARD_CORRELATE_TYPES = {"ip", "domain", "url", "sha256", "sha1", "md5", "cve", "cidr", "indicator"}
+
+
+def _canonical_ioc_keys(iocs: list[dict[str, Any]]) -> list[tuple[str, str]]:
+    """Extract canonical (ioc_value, ioc_type) keys for O(log N) B-tree correlation indexing.
+    Normalizes IPv4/IPv6/domains/hashes and extracts non-protected URL hosts as secondary keys.
+    Excludes soft narrative/ai_pattern strings from hard-merge indexing to prevent false merges.
+    """
+    out: dict[str, str] = {}
+    for ind in (iocs or []):
+        if not isinstance(ind, dict):
+            continue
+        itype = str(ind.get("type") or "indicator").strip().lower()
+        val = _strip_invisible_and_normalize(str(ind.get("value") or "")).strip().lower().rstrip(".")
+        if len(val) < 4:
+            continue
+        if itype not in _HARD_CORRELATE_TYPES:
+            continue
+        # Canonicalize single IP / IPv4-mapped IPv6
+        if itype == "ip":
+            try:
+                ip_obj = ipaddress.ip_address(val)
+                mapped = getattr(ip_obj, "ipv4_mapped", None)
+                if mapped is not None:
+                    ip_obj = mapped
+                val = ip_obj.compressed
+            except ValueError:
+                pass
+        out[val] = itype
+        # Secondary URL -> host/domain key so URL feeds correlate with domain/IP feeds
+        if itype == "url" and val.startswith(("http://", "https://")):
+            host = re.sub(r"^https?://", "", val).split("/")[0].split(":")[0].strip(".[]")
+            if host and len(host) >= 4 and not _is_protected_infra_ioc(host):
+                out.setdefault(host, "url_host")
+    return list(out.items())
+
+
 def _record_fingerprint(rec: dict[str, Any]) -> str:
     basis = (
         rec.get("threat_class", "")
@@ -436,7 +473,48 @@ class MAISPHubEngine:
                 WHERE lower(title) LIKE '%honeypot%' OR lower(summary) LIKE '%honeypot%' OR summary LIKE '%MAISP telemetry%'
                 """
             )
+            # Normalized B-tree IOC index for O(log N) correlation across 100k+ threats (zero LIMIT 500 blind spot)
+            c.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS maitx_ioc_index (
+                    ioc_value TEXT NOT NULL,
+                    ioc_type TEXT NOT NULL,
+                    record_id INTEGER NOT NULL,
+                    PRIMARY KEY (ioc_value, record_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_maitx_ioc_val ON maitx_ioc_index(ioc_value);
+                CREATE INDEX IF NOT EXISTS idx_maitx_ioc_rid ON maitx_ioc_index(record_id);
+                CREATE INDEX IF NOT EXISTS idx_maitx_title_low ON maisp_hub_records(LOWER(title));
+                """
+            )
+            # One-time backfill if upgrading an existing database
+            idx_cnt = int(c.execute("SELECT COUNT(*) FROM maitx_ioc_index").fetchone()[0])
+            if idx_cnt == 0:
+                rows = c.execute("SELECT id, iocs_json FROM maisp_hub_records").fetchall()
+                batch_rows = []
+                for r in rows:
+                    try:
+                        iocs = json.loads(r["iocs_json"] or "[]")
+                    except Exception:
+                        iocs = []
+                    for ival, itype in _canonical_ioc_keys(iocs):
+                        batch_rows.append((ival, itype, int(r["id"])))
+                if batch_rows:
+                    c.executemany(
+                        "INSERT OR IGNORE INTO maitx_ioc_index (ioc_value, ioc_type, record_id) VALUES (?, ?, ?)",
+                        batch_rows,
+                    )
             c.commit()
+
+    def _sync_ioc_index(self, c: sqlite3.Connection, record_id: int, iocs: list[dict[str, Any]]) -> None:
+        """Keep maitx_ioc_index synchronized for a single threat record."""
+        c.execute("DELETE FROM maitx_ioc_index WHERE record_id = ?", (int(record_id),))
+        pairs = _canonical_ioc_keys(iocs)
+        if pairs:
+            c.executemany(
+                "INSERT OR IGNORE INTO maitx_ioc_index (ioc_value, ioc_type, record_id) VALUES (?, ?, ?)",
+                [(ival, itype, int(record_id)) for ival, itype in pairs],
+            )
 
     # --- Trusted Contributor API Keys (Staff Managed) ---
     def issue_contributor_key(self, org_name: str, trust_tier: str = "verified_org", issued_by: str = "staff") -> dict[str, Any]:
@@ -661,34 +739,30 @@ class MAISPHubEngine:
             existing = c.execute("SELECT * FROM maisp_hub_records WHERE fingerprint = ?", (fp,)).fetchone()
             matched_via = "fingerprint"
 
-            # Smart correlation: if fingerprint differs (e.g. newly discovered IOCs for an existing threat),
-            # match by normalized title OR overlapping IOC values within the same threat_class.
+            # O(log N) B-tree indexed correlation across ALL records (zero LIMIT 500 blind spot + cross-category hard-IOC match)
             if not existing:
-                new_ioc_vals = {
-                    str(i.get("value") or "").strip().lower()
-                    for i in clean.get("iocs", [])
-                    if len(str(i.get("value") or "").strip()) >= 4
-                }
                 norm_title = clean["title"].strip().lower()
-                candidates = c.execute(
-                    "SELECT * FROM maisp_hub_records WHERE threat_class = ? ORDER BY updated_at DESC LIMIT 500",
-                    (clean["threat_class"],),
-                ).fetchall()
-                for cand in candidates:
-                    if cand["title"].strip().lower() == norm_title:
-                        existing = cand
-                        matched_via = "title_match"
-                        break
-                    if new_ioc_vals:
-                        cand_iocs = {
-                            str(i.get("value") or "").strip().lower()
-                            for i in json.loads(cand["iocs_json"] or "[]")
-                            if i.get("value")
-                        }
-                        if new_ioc_vals & cand_iocs:
-                            existing = cand
+                existing = c.execute(
+                    "SELECT * FROM maisp_hub_records WHERE LOWER(title) = ? AND threat_class = ? ORDER BY updated_at DESC LIMIT 1",
+                    (norm_title, clean["threat_class"]),
+                ).fetchone()
+                if existing:
+                    matched_via = "title_match"
+            if not existing:
+                canon_keys = [ival for ival, _itype in _canonical_ioc_keys(clean.get("iocs", []))]
+                if canon_keys:
+                    ph = ",".join("?" for _ in canon_keys)
+                    hit_row = c.execute(
+                        f"SELECT record_id FROM maitx_ioc_index WHERE ioc_value IN ({ph}) ORDER BY record_id DESC LIMIT 1",
+                        canon_keys,
+                    ).fetchone()
+                    if hit_row:
+                        existing = c.execute(
+                            "SELECT * FROM maisp_hub_records WHERE id = ?",
+                            (int(hit_row["record_id"]),),
+                        ).fetchone()
+                        if existing:
                             matched_via = "indicator_overlap"
-                            break
 
             if existing:
                 orgs = set(json.loads(existing["org_hashes_json"] or "[]"))
@@ -723,6 +797,7 @@ class MAISPHubEngine:
                                 clean["detection_rules"], clean["containment_playbook"], json.dumps([org_hash]), now, now,
                             ),
                         )
+                        self._sync_ioc_index(c, int(cur.lastrowid), novel_iocs)
                         c.commit()
                         row = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(cur.lastrowid),)).fetchone()
                         return {
@@ -780,6 +855,8 @@ class MAISPHubEngine:
                         now, int(existing["id"]),
                     ),
                 )
+                if added_iocs > 0:
+                    self._sync_ioc_index(c, int(existing["id"]), merged_iocs)
                 c.commit()
                 row = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(existing["id"]),)).fetchone()
                 return {
@@ -806,6 +883,7 @@ class MAISPHubEngine:
                     clean["detection_rules"], clean["containment_playbook"], init_status, add_s, json.dumps([org_hash]), now, now,
                 ),
             )
+            self._sync_ioc_index(c, int(cur.lastrowid), clean["iocs"])
             c.commit()
             row = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(cur.lastrowid),)).fetchone()
             return {"ok": True, "action": "verified_sensor" if auto_verify else "quarantined", "server_redactions": redactions, "record": self._row_to_dict(row)}
@@ -843,6 +921,8 @@ class MAISPHubEngine:
                 "UPDATE maisp_hub_records SET iocs_json = ?, org_hashes_json = ?, sightings = sightings + 1, updated_at = ? WHERE id = ?",
                 (json.dumps(merged_iocs), json.dumps(sorted(orgs)), now, int(rec_id)),
             )
+            if added > 0:
+                self._sync_ioc_index(c, int(rec_id), merged_iocs)
             c.commit()
             row = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(rec_id),)).fetchone()
             return {"ok": True, "added": added, "redactions": redactions, "record": self._row_to_dict(row)}
@@ -910,6 +990,7 @@ class MAISPHubEngine:
                     "UPDATE maisp_hub_records SET iocs_json = ?, status = ?, updated_at = ? WHERE id = ?",
                     (json.dumps(kept), new_status, now, int(r["id"])),
                 )
+                self._sync_ioc_index(c, int(r["id"]), kept)
             c.commit()
         return {"ok": True, "purged_ioc": needle, "records_updated": affected, "records_quarantined": quarantined}
 

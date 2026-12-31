@@ -128,24 +128,54 @@ def _filter_raw_by_date(rows: List[Dict[str, Any]], since: str = "", until: str 
 
 
 def find_related_threats(hub: MAISPHubEngine, record_id: int) -> List[Dict[str, Any]]:
-    """Find verified threats correlated by shared indicators or MITRE ATT&CK/ATLAS techniques."""
-    raw_rows = list(hub.get_verified_feed().get("records") or [])
-    target = next((r for r in raw_rows if int(r.get("id") or 0) == int(record_id)), None)
+    """Find verified threats correlated by indexed hard IOCs (O(log N)) or MITRE ATT&CK/ATLAS techniques,
+    ranked by hard-IOC overlap first so strong infrastructure matches always surface at the top."""
+    from maitx.hub import _canonical_ioc_keys
+
+    idx = hub.get_lookup_index(format_maisp_v1_record)
+    records_by_id = idx["records_by_id"]
+    target = records_by_id.get(int(record_id))
     if not target:
         return []
-    t_iocs = {str(i.get("value") or "").strip().lower() for i in (target.get("iocs") or []) if i.get("value")}
-    t_mitre = set(target.get("mitre_attack") or []) | set(target.get("mitre_atlas") or [])
-    related = []
-    for r in raw_rows:
-        if int(r.get("id") or 0) == int(record_id):
+
+    t_canon = [ival for ival, _it in _canonical_ioc_keys(target.get("indicators") or [])]
+    t_mitre = set((target.get("mitre") or {}).get("attack") or []) | set((target.get("mitre") or {}).get("atlas") or [])
+
+    # 1. O(log N) indexed hard-IOC overlap lookup via maitx_ioc_index
+    hard_hits: Dict[int, set[str]] = {}
+    if t_canon:
+        ph = ",".join("?" for _ in t_canon)
+        with hub._conn() as c:
+            rows = c.execute(
+                f"SELECT record_id, ioc_value FROM maitx_ioc_index WHERE ioc_value IN ({ph}) AND record_id != ?",
+                (*t_canon, int(record_id)),
+            ).fetchall()
+        for row in rows:
+            rid = int(row["record_id"])
+            if rid in records_by_id:
+                hard_hits.setdefault(rid, set()).add(row["ioc_value"])
+
+    # 2. Combine with MITRE technique overlaps and rank hard-IOC overlaps first
+    scored: List[tuple[int, Dict[str, Any]]] = []
+    candidate_ids = set(hard_hits.keys())
+    if t_mitre:
+        for rid, rec in records_by_id.items():
+            if rid == int(record_id):
+                continue
+            r_mitre = set((rec.get("mitre") or {}).get("attack") or []) | set((rec.get("mitre") or {}).get("atlas") or [])
+            if t_mitre & r_mitre:
+                candidate_ids.add(rid)
+
+    for rid in candidate_ids:
+        rec = records_by_id.get(rid)
+        if not rec:
             continue
-        r_iocs = {str(i.get("value") or "").strip().lower() for i in (r.get("iocs") or []) if i.get("value")}
-        r_mitre = set(r.get("mitre_attack") or []) | set(r.get("mitre_atlas") or [])
-        shared_iocs = sorted(t_iocs & r_iocs)
+        shared_iocs = sorted(hard_hits.get(rid, set()))
+        r_mitre = set((rec.get("mitre") or {}).get("attack") or []) | set((rec.get("mitre") or {}).get("atlas") or [])
         shared_mitre = sorted(t_mitre & r_mitre)
         if shared_iocs or shared_mitre:
-            rec = format_maisp_v1_record(r)
-            related.append({
+            score = len(shared_iocs) * 10 + len(shared_mitre)
+            scored.append((score, {
                 "record_id": rec["record_id"],
                 "id": rec["id"],
                 "title": rec["title"],
@@ -153,8 +183,10 @@ def find_related_threats(hub: MAISPHubEngine, record_id: int) -> List[Dict[str, 
                 "severity": rec["severity"],
                 "shared_indicators": shared_iocs[:10],
                 "shared_mitre": shared_mitre[:10],
-            })
-    return related[:10]
+            }))
+
+    scored.sort(key=lambda pair: (-pair[0], -pair[1]["record_id"]))
+    return [item for _sc, item in scored[:10]]
 
 
 def list_v1_threats(
