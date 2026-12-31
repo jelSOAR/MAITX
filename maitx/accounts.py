@@ -26,7 +26,7 @@ from maitx.hub import MAISP_HUB_DB
 
 HUB_SESSION_COOKIE = "maisp_hub_session"
 HUB_SESSION_TTL = 14 * 86400
-MAX_ACTIVE_KEYS_PER_USER = 5
+MAX_ACTIVE_KEYS_PER_USER = 1
 
 FREE_EMAIL_DOMAINS = {
     "gmail.com", "googlemail.com", "yahoo.com", "ymail.com", "hotmail.com",
@@ -334,7 +334,7 @@ class MAISPAccountEngine:
                 return {"ok": False, "error": "Account not found."}
             active_cnt = int(c.execute("SELECT COUNT(*) FROM maisp_user_api_keys WHERE account_id = ? AND revoked = 0", (int(account_id),)).fetchone()[0])
             if active_cnt >= MAX_ACTIVE_KEYS_PER_USER:
-                return {"ok": False, "error": f"Maximum of {MAX_ACTIVE_KEYS_PER_USER} active API keys per account. Revoke an unused key first."}
+                return {"ok": False, "error": "Public hub accounts are limited to 1 active API key. Revoke your existing key to generate a new one."}
             raw_key = key_prefix_tag + secrets.token_urlsafe(24)
             prefix = raw_key[:18] + "..."
             khash = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()
