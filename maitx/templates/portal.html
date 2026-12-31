@@ -291,14 +291,17 @@
       <div class="rail-group" id="adminNavGroup" style="display:none;">
         <div class="rail-label">Administration</div>
         <button type="button" class="nav-item" id="tabAdminBtn" data-tab="admin" style="display:none;" onclick="switchTab('admin', this)">
-          <span>Users &amp; SSO</span>
+          <span>Users</span>
+        </button>
+        <button type="button" class="nav-item" id="tabSettingsBtn" data-tab="settings" style="display:none;" onclick="switchTab('settings', this)">
+          <span>Settings</span>
         </button>
       </div>
 
       <div class="rail-footer">
         <div class="rail-user" id="railUserInfo" style="display:none;"></div>
         <button type="button" class="nav-item" id="publicAuthBtn" style="display:none;" onclick="openModal('hubAuthModal')"><span>Sign In / Register</span></button>
-        <button type="button" class="nav-item" onclick="openModal('aboutModal')"><span>About MAITX</span></button>
+        <button type="button" class="nav-item" onclick="openModal('aboutModal')"><span>Guides &amp; Docs</span></button>
         <a href="/products" class="nav-item" id="productsLink"><span>jelSOAR &amp; jelSI</span></a>
         <button type="button" class="nav-item" id="accountBtn" style="display:none;" onclick="openAccountModal()"><span>Account &amp; MFA</span></button>
         <button type="button" class="nav-item" id="logoutBtn" style="display:none;" onclick="doLogout()"><span>Sign Out</span></button>
@@ -599,6 +602,8 @@
                   <input type="checkbox" id="cfgAirgappedMode" onchange="toggleAirgappedMode(this.checked)"> Air-Gapped (Offline)
                 </label>
                 <a class="btn" href="/api/v1/maitx/exports/kpkg">Export Offline .kpkg</a>
+                <input type="file" id="kpkgFileInput" accept=".kpkg,.json" style="display:none;" onchange="importKpkgFile(this)">
+                <button type="button" class="btn" onclick="document.getElementById('kpkgFileInput').click()">Import Offline .kpkg</button>
                 <button type="button" class="btn btn-primary" onclick="triggerSync()">Sync All Now</button>
               </div>
             </div>
@@ -615,14 +620,14 @@
         </div>
       </section>
 
-      <!-- Panel: Users & SSO (Admin Only) -->
+      <!-- Panel: Users (Admin Only) -->
       <section id="panel-admin" class="panel">
         <div class="workspace-pad">
           <div class="flat-section">
             <div class="flat-head">
               <div>
                 <h2>User Management &amp; Access Levels</h2>
-                <p>Roles: <strong>user</strong> (read-only analyst), <strong>editor</strong> (submit, corroborate, review queue, sync), <strong>admin</strong> (users, API keys, SSO, node settings).</p>
+                <p>Roles: <strong>user</strong> (read-only analyst), <strong>editor</strong> (submit, corroborate, review queue, sync), <strong>admin</strong> (users, API keys, settings, updates).</p>
               </div>
               <button type="button" class="btn btn-primary" onclick="openModal('addUserModal')">+ Add User</button>
             </div>
@@ -635,7 +640,12 @@
               </table>
             </div>
           </div>
+        </div>
+      </section>
 
+      <!-- Panel: Settings (Admin Only — Enterprise Auth + Version & Updates) -->
+      <section id="panel-settings" class="panel">
+        <div class="workspace-pad">
           <div class="flat-section">
             <div class="flat-head">
               <div>
@@ -678,6 +688,46 @@
               <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Auth &amp; SSO Settings</button>
               <span id="ssoSaveMsg" style="font-size:0.79rem; color:var(--accent);"></span>
             </div>
+          </div>
+
+          <div class="flat-section">
+            <div class="flat-head">
+              <div>
+                <h2>MAITX Version &amp; Updates</h2>
+                <p id="updateStatusLine">Installed version: <strong id="curVersionVal">--</strong> · Latest available: <strong id="latestVersionVal">--</strong> · Last checked: <span id="lastUpdateCheckVal">Never</span></p>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="btn" onclick="checkForUpdates()">Check for Updates</button>
+                <button type="button" class="btn btn-primary" id="applyUpdateBtn" onclick="applyOnlineUpdate()">Download &amp; Install Update</button>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div>
+                <label class="field-lbl">Update Check Frequency</label>
+                <select id="cfgUpdateFreq" class="field">
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly</option>
+                  <option value="manual">Manual Only</option>
+                </select>
+              </div>
+              <div style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                <label class="chk-row" style="margin:0;"><input type="checkbox" id="cfgAutoUpdate"> Enable Automatic Updates (Online Mode)</label>
+              </div>
+            </div>
+            <div style="margin-top:10px; display:flex; align-items:center; gap:10px;">
+              <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Update Policy</button>
+              <span id="updatePolicyMsg" style="font-size:0.79rem; color:var(--accent);"></span>
+            </div>
+
+            <div class="section-lbl" style="margin-top:18px;">Offline / Air-Gapped Update Installation</div>
+            <p style="margin:0 0 10px; color:var(--muted); font-size:0.81rem;">Upload a signed MAITX release archive (<code>.whl</code> or <code>.tar.gz</code>) transferred across your air gap and install it locally.</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <input type="file" id="offlineUpdateFile" class="field" style="max-width:340px; padding:6px;" accept=".whl,.tar.gz,.tgz">
+              <button type="button" class="btn btn-primary" onclick="uploadOfflineUpdate()">Install Update File</button>
+            </div>
+            <div id="updateActionMsg" style="font-size:0.8rem; color:var(--accent); margin-top:10px; white-space:pre-wrap;"></div>
           </div>
         </div>
       </section>
@@ -738,23 +788,57 @@
     </div>
   </div>
 
-  <!-- About Modal -->
+  <!-- Guides & Documentation Modal -->
   <div id="aboutModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('aboutModal')">
-    <div class="modal">
+    <div class="modal" style="width:min(680px, 100%); max-height:86vh; overflow-y:auto;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <h2 style="margin:0; font-size:1.05rem;">About MAITX</h2>
+        <h2 style="margin:0; font-size:1.05rem;">MAITX Guides &amp; Documentation</h2>
         <button type="button" class="btn btn-sm" onclick="closeModal('aboutModal')">Close</button>
       </div>
-      <p style="margin:0 0 12px; color:var(--muted); font-size:0.84rem;">
-        MAITX (Malware &amp; AI Threat Exchange) is an open, API-first threat intelligence hub uniting traditional Malware IOCs with MITRE ATLAS AI and Agentic attack patterns.
-      </p>
-      <div class="section-lbl">Design Principles</div>
-      <ul style="margin:0 0 10px 18px; padding:0; color:var(--text-2); font-size:0.83rem; line-height:1.6;">
-        <li><strong>Plain-English <code>maitx/1.0</code> Schema:</strong> One flat JSON record per threat instead of deeply nested MISP Events, Attributes, Objects, and Galaxies.</li>
-        <li><strong>Smart Correlation &amp; Merging:</strong> Newly discovered indicators for an existing threat automatically correlate and merge rather than creating duplicates.</li>
-        <li><strong>Zero-Leak Privacy Scrubber:</strong> Deterministic redaction strips internal RFC1918 IPs, emails, hostnames, and API tokens before data is stored or shared.</li>
-        <li><strong>Public Hub or Self-Hosted Node:</strong> Consume open feeds or deploy privately with RBAC, MFA, SAML/OIDC SSO, external API connectors, and air-gapped <code>.kpkg</code> exports.</li>
-      </ul>
+      <div class="seg-group" style="margin-bottom:14px;">
+        <button type="button" class="seg-btn active" onclick="switchGuideTab('overview', this)">Overview</button>
+        <button type="button" class="seg-btn" onclick="switchGuideTab('user', this)">User Guide</button>
+        <button type="button" class="seg-btn" onclick="switchGuideTab('editor', this)">Editor Guide</button>
+        <button type="button" class="seg-btn" onclick="switchGuideTab('admin', this)">Admin Guide</button>
+      </div>
+      <div id="guide-overview" class="guide-pane">
+        <p style="margin:0 0 10px; color:var(--muted); font-size:0.84rem;">
+          <strong>MAITX (Malware &amp; AI Threat Exchange)</strong> is an open, API-first threat intelligence platform uniting traditional Malware IOCs with MITRE ATLAS AI attacks (<code>ai_attack</code>) and autonomous AI-driven / swarm threats (<code>ai_driven</code>).
+        </p>
+        <ul style="margin:0 0 10px 18px; padding:0; color:var(--text-2); font-size:0.83rem; line-height:1.65;">
+          <li><strong>Flat <code>maitx/1.0</code> Schema:</strong> Plain-English threat records with native TAXII 2.1, STIX 2.1, EDL, CSV, Sigma YAML, Sentinel KQL, and offline <code>.kpkg</code> support.</li>
+          <li><strong>Indexed Cross-Source Correlation:</strong> Automatically correlates overlapping IPs, hashes, domains, and URL hosts across sources, highlighting multi-source corroboration.</li>
+          <li><strong>Zero-Leak Privacy Scrubber:</strong> Redacts RFC1918 IPs, emails, internal hostnames, and secrets before storage or external sharing.</li>
+          <li><strong>Source &amp; Docs:</strong> <a href="https://github.com/jwillbee/MAITX" target="_blank" style="color:var(--accent);">github.com/jwillbee/MAITX</a></li>
+        </ul>
+      </div>
+      <div id="guide-user" class="guide-pane" style="display:none;">
+        <div class="section-lbl" style="margin-top:0;">Analyst / User Workflow</div>
+        <ul style="margin:0 0 10px 18px; padding:0; color:var(--text-2); font-size:0.83rem; line-height:1.65;">
+          <li><strong>Search &amp; Filter:</strong> Filter threats by keyword, IOC, MITRE ID, Type (<code>Malware</code>, <code>AI Attacks</code>, <code>AI-Driven</code>, <code>Hybrid</code>), Severity, and Date Range.</li>
+          <li><strong>Inspector Drawer:</strong> Click any threat row to view Overview, Indicators, Sigma Detection / Containment Playbooks, and Related correlated threats.</li>
+          <li><strong>Exports:</strong> Click <strong>Export</strong> to download date-filtered STIX 2.1, Firewall EDL, CSV, Sigma YAML, or Microsoft Sentinel KQL.</li>
+          <li><strong>MFA:</strong> Open <strong>Account &amp; MFA</strong> in the left rail to enroll a 6-digit TOTP authenticator app.</li>
+        </ul>
+      </div>
+      <div id="guide-editor" class="guide-pane" style="display:none;">
+        <div class="section-lbl" style="margin-top:0;">Threat Editor Workflow</div>
+        <ul style="margin:0 0 10px 18px; padding:0; color:var(--text-2); font-size:0.83rem; line-height:1.65;">
+          <li><strong>Share Threat:</strong> Click <strong>+ Share Threat</strong> and run <strong>Preview Scrubbing</strong> before submitting. Protected critical-infra domains/IPs and <code>TLP:RED</code> are automatically blocked.</li>
+          <li><strong>Review Queue:</strong> Approve or reject quarantined submissions before they publish to SIEM and firewall EDL feeds.</li>
+          <li><strong>Corroborate &amp; Append:</strong> Confirm sightings (+1 corroboration per 24h) or attach newly discovered IOCs directly inside the Inspector Drawer.</li>
+          <li><strong>Sync &amp; Offline <code>.kpkg</code>:</strong> Use <strong>Sync Schedule</strong> to trigger on-demand watermark delta syncs or upload/export SHA-256 verified <code>.kpkg</code> bundles for air-gapped networks.</li>
+        </ul>
+      </div>
+      <div id="guide-admin" class="guide-pane" style="display:none;">
+        <div class="section-lbl" style="margin-top:0;">Administrator Operations</div>
+        <ul style="margin:0 0 10px 18px; padding:0; color:var(--text-2); font-size:0.83rem; line-height:1.65;">
+          <li><strong>Users &amp; RBAC:</strong> Manage <code>user</code>, <code>editor</code>, and <code>admin</code> accounts under <strong>Administration &rarr; Users</strong>.</li>
+          <li><strong>Enterprise Auth &amp; Updates:</strong> Configure MFA policy, SAML 2.0 / OIDC SSO, online auto-update schedules, or offline <code>.whl</code>/<code>.tar.gz</code> updates under <strong>Administration &rarr; Settings</strong>.</li>
+          <li><strong>Scoped API Keys:</strong> Issue, rename, edit (<strong>Read</strong> or <strong>Read/Write</strong>), revoke, or delete keys under <strong>Integrations &rarr; API Keys</strong>.</li>
+          <li><strong>Per-Connection Sync:</strong> Add External Connectors and MAITX Peers in <strong>Integrations</strong>, then configure each connection's direction, interval, and UTC run times in <strong>Sync Schedule</strong>.</li>
+        </ul>
+      </div>
     </div>
   </div>
 
@@ -1076,6 +1160,8 @@
           if (u.role === 'admin') {
             document.getElementById('adminNavGroup').style.display = 'block';
             document.getElementById('tabAdminBtn').style.display = 'flex';
+            const tsb = document.getElementById('tabSettingsBtn');
+            if (tsb) tsb.style.display = 'flex';
             document.getElementById('apiKeysAdminBox').style.display = 'block';
             document.getElementById('maitxPeersBox').style.display = 'block';
             const apb = document.getElementById('addPeerBtn');
@@ -1720,7 +1806,98 @@
         document.getElementById('cfgOidcIssuer').value = s.oidc_issuer || '';
         document.getElementById('cfgOidcClientId').value = s.oidc_client_id || '';
         document.getElementById('cfgOidcRoleClaim').value = s.oidc_role_claim || 'roles';
+        const uFreq = document.getElementById('cfgUpdateFreq');
+        if (uFreq) uFreq.value = s.update_check_frequency || 'daily';
+        const uAuto = document.getElementById('cfgAutoUpdate');
+        if (uAuto) uAuto.checked = !!s.auto_update_enabled;
+        loadUpdateStatus();
       }
+    }
+
+    function switchGuideTab(name, btn) {
+      document.querySelectorAll('#aboutModal .guide-pane').forEach(el => el.style.display = 'none');
+      const target = document.getElementById('guide-' + name);
+      if (target) target.style.display = 'block';
+      document.querySelectorAll('#aboutModal .seg-btn').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+    }
+
+    async function importKpkgFile(input) {
+      const file = input && input.files && input.files[0];
+      if (!file) return;
+      const msg = document.getElementById('syncSaveMsg');
+      msg.textContent = `Importing ${file.name}...`;
+      try {
+        const text = await file.text();
+        const res = await fetch('/api/v1/maitx/imports/kpkg', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text
+        });
+        const d = await res.json();
+        if (d.ok) {
+          msg.textContent = `Imported ${d.imported || 0} record(s) from ${file.name}` + (d.verified_sha256 ? ' (SHA-256 verified).' : '.');
+          await loadThreats();
+        } else {
+          msg.textContent = 'Import failed: ' + (d.error || 'invalid .kpkg file');
+        }
+      } catch (e) {
+        msg.textContent = 'Import error: ' + e;
+      } finally {
+        input.value = '';
+      }
+    }
+
+    async function loadUpdateStatus() {
+      const res = await fetch('/api/v1/maitx/admin/updates/status');
+      if (!res.ok) return;
+      const d = await res.json();
+      const cv = document.getElementById('curVersionVal');
+      const lv = document.getElementById('latestVersionVal');
+      const lc = document.getElementById('lastUpdateCheckVal');
+      if (cv) cv.textContent = 'v' + (d.current_version || '1.0.0');
+      if (lv) lv.textContent = 'v' + (d.latest_version || d.current_version || '1.0.0') + (d.update_available ? ' (Update Available)' : ' (Up to date)');
+      if (lc) lc.textContent = d.last_checked_at ? new Date(d.last_checked_at * 1000).toLocaleString() : 'Never';
+    }
+
+    async function checkForUpdates() {
+      const msg = document.getElementById('updateActionMsg');
+      msg.textContent = 'Checking for MAITX updates...';
+      const res = await fetch('/api/v1/maitx/admin/updates/check', { method: 'POST' });
+      const d = await res.json();
+      if (d.ok) {
+        msg.textContent = d.update_available
+          ? `Update available: v${d.latest_version} (currently on v${d.current_version}).`
+          : `MAITX is up to date (v${d.current_version}).`;
+        await loadUpdateStatus();
+      } else {
+        msg.textContent = d.error || 'Update check failed.';
+      }
+    }
+
+    async function applyOnlineUpdate() {
+      if (!confirm('Download and install the latest MAITX package now? A service restart will be required after installation.')) return;
+      const msg = document.getElementById('updateActionMsg');
+      msg.textContent = 'Downloading and installing update...';
+      const res = await fetch('/api/v1/maitx/admin/updates/apply', { method: 'POST' });
+      const d = await res.json();
+      msg.textContent = d.ok
+        ? 'Update installed successfully. Restart the MAITX container/service to activate the new version.'
+        : ('Update failed: ' + (d.error || d.output || 'unknown error'));
+    }
+
+    async function uploadOfflineUpdate() {
+      const inp = document.getElementById('offlineUpdateFile');
+      const file = inp && inp.files && inp.files[0];
+      const msg = document.getElementById('updateActionMsg');
+      if (!file) { msg.textContent = 'Select a MAITX .whl or .tar.gz file first.'; return; }
+      msg.textContent = `Installing offline update package ${file.name}...`;
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/v1/maitx/admin/updates/upload', { method: 'POST', body: fd });
+      const d = await res.json();
+      msg.textContent = d.ok
+        ? `Offline update (${file.name}) installed successfully. Restart the MAITX container/service to activate.`
+        : ('Offline update failed: ' + (d.error || d.output || 'unknown error'));
+      inp.value = '';
     }
 
     async function createUser() {
@@ -1776,15 +1953,17 @@
         oidc_client_id: document.getElementById('cfgOidcClientId').value.trim(),
         oidc_client_secret: document.getElementById('cfgOidcSecret').value.trim(),
         oidc_role_claim: document.getElementById('cfgOidcRoleClaim').value.trim(),
+        update_check_frequency: (document.getElementById('cfgUpdateFreq') || {}).value || 'daily',
+        auto_update_enabled: !!(document.getElementById('cfgAutoUpdate') && document.getElementById('cfgAutoUpdate').checked),
       };
       const res = await fetch('/api/v1/maitx/admin/settings', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
       });
       if (res.ok) {
         document.getElementById('ssoSaveMsg').textContent = 'Saved.';
+        const upm = document.getElementById('updatePolicyMsg');
+        if (upm) upm.textContent = 'Saved.';
         document.getElementById('syncSaveMsg').textContent = 'Saved.';
-        const pm = document.getElementById('peersSaveMsg');
-        if (pm) pm.textContent = 'Saved.';
       }
     }
 

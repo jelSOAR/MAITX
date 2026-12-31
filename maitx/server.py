@@ -17,8 +17,11 @@ import io
 import ipaddress
 import json
 import os
+import re
 import socket
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.parse
 import urllib.request
@@ -37,6 +40,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
+from maitx import __version__ as MAITX_VERSION
 from maitx.hub import GLOBAL_RATE_LIMITER, MAISPHubEngine
 from maitx.v1 import (
     STIX_MEDIA_TYPE,
@@ -364,7 +368,7 @@ async def lifespan(_app: Starlette):
 
 # --- Pages ---
 async def healthz(_request: Request):
-    return JSONResponse({"status": "ok", "service": "maitx-standalone", "schema": "maitx/1.0"})
+    return JSONResponse({"status": "ok", "service": "maitx-standalone", "version": MAITX_VERSION, "schema": "maitx/1.0"})
 
 
 async def login_page(request: Request):
@@ -395,6 +399,7 @@ async def ep_node_info(request: Request):
     cfg = auth.get_admin_settings()
     return JSONResponse({
         "mode": "standalone",
+        "version": MAITX_VERSION,
         "authenticated": bool(user),
         "user": user,
         "require_login": cfg["require_login"],
@@ -619,6 +624,124 @@ async def ep_admin_revoke_api_key(request: Request):
     else:
         res = _get_auth().revoke_api_key(kid, revoked_by=str(acting.get("email") or "admin"))
     return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+
+
+# --- Admin: Version & Update Management (Online + Air-Gapped Offline Upload) ---
+def _fetch_remote_maitx_version() -> dict:
+    url = os.environ.get("MAITX_UPDATE_CHECK_URL", "https://raw.githubusercontent.com/jwillbee/MAITX/main/pyproject.toml").strip()
+    ok_ssrf, ssrf_err = _validate_outbound_url(url)
+    if not ok_ssrf:
+        return {"ok": False, "error": f"SSRF guard blocked update URL: {ssrf_err}"}
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": f"MAITX-Updater/{MAITX_VERSION}"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            txt = resp.read().decode("utf-8", errors="replace")
+        m = re.search(r'^version\s*=\s*"([^"]+)"', txt, flags=re.M)
+        latest = m.group(1).strip() if m else MAITX_VERSION
+        now = int(time.time())
+        auth = _get_auth()
+        auth.set_setting("last_update_check_at", str(now))
+        auth.set_setting("latest_available_version", latest)
+        return {
+            "ok": True,
+            "current_version": MAITX_VERSION,
+            "latest_version": latest,
+            "update_available": latest != MAITX_VERSION,
+            "checked_at": now,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": f"Update check failed: {exc}"}
+
+
+async def ep_admin_update_status(request: Request):
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    cfg = _get_auth().get_admin_settings()
+    latest = cfg.get("latest_available_version") or MAITX_VERSION
+    return JSONResponse({
+        "ok": True,
+        "current_version": MAITX_VERSION,
+        "latest_version": latest,
+        "update_available": bool(latest and latest != MAITX_VERSION),
+        "last_checked_at": cfg.get("last_update_check_at") or 0,
+        "check_frequency": cfg.get("update_check_frequency") or "daily",
+        "auto_update_enabled": bool(cfg.get("auto_update_enabled")),
+        "airgapped": cfg.get("sharing_mode") == "airgapped",
+    })
+
+
+async def ep_admin_update_check(request: Request):
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    if _get_auth().get_admin_settings().get("sharing_mode") == "airgapped":
+        return JSONResponse({"ok": False, "error": "Air-gapped mode is enabled. Upload an offline update package (.whl or .tar.gz) instead."}, status_code=400)
+    res = await asyncio.to_thread(_fetch_remote_maitx_version)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 502)
+
+
+def _run_pip_install_target(target: str) -> dict:
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "pip", "install", "--no-deps", "--upgrade", target],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+        return {
+            "ok": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "output": out.strip()[-1200:],
+            "restart_required": proc.returncode == 0,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)}
+
+
+async def ep_admin_update_apply(request: Request):
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    if _get_auth().get_admin_settings().get("sharing_mode") == "airgapped":
+        return JSONResponse({"ok": False, "error": "Air-gapped mode is enabled. Use offline update upload instead."}, status_code=400)
+    pkg_url = os.environ.get("MAITX_UPDATE_TARBALL_URL", "https://github.com/jwillbee/MAITX/archive/refs/heads/main.tar.gz").strip()
+    ok_ssrf, ssrf_err = _validate_outbound_url(pkg_url)
+    if not ok_ssrf:
+        return JSONResponse({"ok": False, "error": f"SSRF guard blocked update URL: {ssrf_err}"}, status_code=400)
+    res = await asyncio.to_thread(_run_pip_install_target, pkg_url)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+
+
+async def ep_admin_update_upload(request: Request):
+    """Air-gapped offline MAITX update installer accepting a .whl or .tar.gz release file."""
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    form = await request.form()
+    up = form.get("file")
+    if not up or not hasattr(up, "filename"):
+        return JSONResponse({"ok": False, "error": "Select a MAITX .whl or .tar.gz release archive to upload."}, status_code=400)
+    fname = Path(str(up.filename)).name
+    if not (fname.endswith(".whl") or fname.endswith(".tar.gz") or fname.endswith(".tgz")):
+        return JSONResponse({"ok": False, "error": "Unsupported file type. Upload a MAITX .whl or .tar.gz package."}, status_code=400)
+    raw = await up.read()
+    if not raw or len(raw) > MAX_STANDALONE_BODY_BYTES:
+        return JSONResponse({"ok": False, "error": "Update file is empty or exceeds maximum allowed size (5 MB)."}, status_code=400)
+    td = Path(tempfile.mkdtemp(prefix="maitx_upd_"))
+    pkg_path = td / fname
+    try:
+        pkg_path.write_bytes(raw)
+        res = await asyncio.to_thread(_run_pip_install_target, str(pkg_path))
+        res["filename"] = fname
+        return JSONResponse(res, status_code=200 if res.get("ok") else 500)
+    finally:
+        try:
+            pkg_path.unlink(missing_ok=True)
+            td.rmdir()
+        except Exception:
+            pass
 
 
 # --- Outbound External API Connectors (URLhaus, VirusTotal, OTX, CISA KEV, etc.) ---
@@ -1240,6 +1363,10 @@ _base_routes = [
     Route("/api/v1/maisp/admin/api-keys", endpoint=ep_admin_issue_api_key, methods=["POST"]),
     Route("/api/v1/maisp/admin/api-keys/{kid:int}", endpoint=ep_admin_update_api_key, methods=["PATCH"]),
     Route("/api/v1/maisp/admin/api-keys/{kid:int}", endpoint=ep_admin_revoke_api_key, methods=["DELETE"]),
+    Route("/api/v1/maisp/admin/updates/status", endpoint=ep_admin_update_status, methods=["GET"]),
+    Route("/api/v1/maisp/admin/updates/check", endpoint=ep_admin_update_check, methods=["POST"]),
+    Route("/api/v1/maisp/admin/updates/apply", endpoint=ep_admin_update_apply, methods=["POST"]),
+    Route("/api/v1/maisp/admin/updates/upload", endpoint=ep_admin_update_upload, methods=["POST"]),
     Route("/api/v1/maisp/peers", endpoint=ep_list_peers, methods=["GET"]),
     Route("/api/v1/maisp/peers", endpoint=ep_create_peer, methods=["POST"]),
     Route("/api/v1/maisp/peers/{pid:int}", endpoint=ep_update_peer, methods=["PATCH"]),

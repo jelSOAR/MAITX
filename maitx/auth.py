@@ -198,6 +198,10 @@ class MAISPAuthStore:
             "peer_urls": "[]",
             "last_sync_at": "0",
             "last_sync_count": "0",
+            "update_check_frequency": "daily",
+            "auto_update_enabled": "false",
+            "last_update_check_at": "0",
+            "latest_available_version": "",
         }
         with self._conn() as con:
             # Safe schema migration for existing standalone DBs upgrading to scoped API keys
@@ -277,18 +281,19 @@ class MAISPAuthStore:
             "saml_enabled", "saml_idp_entity_id", "saml_sso_url", "saml_x509_cert", "saml_role_attr",
             "oidc_enabled", "oidc_issuer", "oidc_client_id", "oidc_role_claim",
             "upstream_url", "sharing_mode", "sync_interval_hours", "sync_times", "peer_urls", "last_sync_at", "last_sync_count",
+            "update_check_frequency", "auto_update_enabled", "last_update_check_at", "latest_available_version",
         ]
         out: dict[str, Any] = {}
         for k in keys:
             val = self.get_setting(k, "")
-            if k in ("require_login", "enforce_mfa", "public_feeds", "saml_enabled", "oidc_enabled"):
+            if k in ("require_login", "enforce_mfa", "public_feeds", "saml_enabled", "oidc_enabled", "auto_update_enabled"):
                 out[k] = val.lower() == "true"
             elif k == "peer_urls":
                 try:
                     out[k] = json.loads(val) if val else []
                 except Exception:
                     out[k] = []
-            elif k in ("last_sync_at", "last_sync_count", "sync_interval_hours"):
+            elif k in ("last_sync_at", "last_sync_count", "sync_interval_hours", "last_update_check_at"):
                 out[k] = int(val or (6 if k == "sync_interval_hours" else 0))
             else:
                 out[k] = val
@@ -301,13 +306,16 @@ class MAISPAuthStore:
             "saml_enabled", "saml_idp_entity_id", "saml_sso_url", "saml_x509_cert", "saml_role_attr",
             "oidc_enabled", "oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_role_claim",
             "upstream_url", "sharing_mode", "sync_interval_hours", "sync_times", "peer_urls",
+            "update_check_frequency", "auto_update_enabled",
         }
         for k, v in patch.items():
             if k not in allowed:
                 continue
             if k == "sharing_mode" and v not in ("pull_only", "push_only", "bidirectional", "airgapped"):
                 continue
-            if k in ("require_login", "enforce_mfa", "public_feeds", "saml_enabled", "oidc_enabled"):
+            if k == "update_check_frequency" and str(v).strip().lower() not in ("daily", "weekly", "monthly", "manual"):
+                continue
+            if k in ("require_login", "enforce_mfa", "public_feeds", "saml_enabled", "oidc_enabled", "auto_update_enabled"):
                 self.set_setting(k, "true" if bool(v) else "false")
             elif k == "peer_urls":
                 urls = [str(u).strip() for u in (v if isinstance(v, list) else []) if str(u).strip()]
