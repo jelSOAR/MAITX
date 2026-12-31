@@ -389,7 +389,7 @@
                 <th style="width:105px;">Type</th>
                 <th style="width:68px; text-align:right;">IOCs</th>
                 <th style="width:86px; text-align:right;">Sightings</th>
-                <th style="width:96px; text-align:right;">Updated</th>
+                <th style="width:176px; text-align:right;">Updated</th>
               </tr>
             </thead>
             <tbody id="threatTbody">
@@ -1156,7 +1156,8 @@
       if (!iso) return '--';
       try {
         const d = new Date(iso);
-        return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+        if (Number.isNaN(d.getTime())) return '--';
+        return d.toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit' });
       } catch (_) { return '--'; }
     }
 
@@ -1473,7 +1474,7 @@
             <td class="muted-cell">${esc(CAT_LABEL[r.category] || r.category)}</td>
             <td class="num-cell" style="text-align:right;">${(r.indicators||[]).length}</td>
             <td class="num-cell" style="text-align:right;">${r.sightings}</td>
-            <td class="muted-cell" style="text-align:right;">${esc(shortDate(r.last_seen || r.first_seen))}</td>
+            <td class="muted-cell" style="text-align:right; white-space:nowrap;" title="${esc(r.last_seen || r.first_seen || '')}">${esc(shortDate(r.last_seen || r.first_seen))}</td>
           </tr>
         `;
       }).join('');
