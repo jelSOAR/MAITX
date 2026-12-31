@@ -323,10 +323,8 @@ class MAISPAccountEngine:
                 for r in rows
             ]
 
-    def issue_user_key(self, account_id: int, name: str, *, key_prefix_tag: str = "maitx_usr_") -> dict[str, Any]:
-        clean = (name or "").strip()
-        if not clean:
-            return {"ok": False, "error": "API key name is required."}
+    def issue_user_key(self, account_id: int, name: str = "Personal Hub Key", *, key_prefix_tag: str = "maitx_usr_") -> dict[str, Any]:
+        clean = (name or "").strip() or "Personal Hub Key"
         now = int(time.time())
         with self._conn() as c:
             acct = c.execute("SELECT * FROM maisp_accounts WHERE id = ? AND active = 1", (int(account_id),)).fetchone()

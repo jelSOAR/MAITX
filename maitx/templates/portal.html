@@ -456,7 +456,6 @@
               </div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
-              <input id="pubNewKeyName" class="field" style="max-width:320px;" type="text" placeholder="Key name (e.g. Sentinel Collector)">
               <button type="button" class="btn btn-primary" onclick="issuePublicApiKey()">Generate API Key</button>
               <span id="pubKeyMsg" style="font-size:0.79rem; color:var(--accent);"></span>
             </div>
@@ -1257,7 +1256,7 @@
           document.getElementById('publicApiKeyGate').style.display = 'none';
           document.getElementById('publicMyKeysBox').style.display = 'block';
           document.getElementById('publicAcctTierLine').textContent =
-            `Signed in as ${HUB_ACCOUNT.email} (tier: ${HUB_ACCOUNT.trust_tier}). Generate up to 5 named API keys.`;
+            `Signed in as ${HUB_ACCOUNT.email} (tier: ${HUB_ACCOUNT.trust_tier}). 1 active Read + Sightings API key per account (revoke to rotate).`;
           loadPublicUserKeys();
         } else {
           rui.style.display = 'none';
@@ -1315,18 +1314,15 @@
     }
 
     async function issuePublicApiKey() {
-      const name = (document.getElementById('pubNewKeyName').value || '').trim();
       const msg = document.getElementById('pubKeyMsg');
-      if (!name) { msg.textContent = 'Enter a key name first.'; return; }
       const res = await fetch('/api/v1/maitx/account/keys', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name })
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Personal Hub Key' })
       });
       const d = await res.json();
       if (d.ok && d.api_key) {
-        document.getElementById('pubNewKeyName').value = '';
         document.getElementById('pubKeyValue').textContent = d.api_key;
         document.getElementById('pubKeyReveal').style.display = 'block';
-        msg.textContent = `Generated "${d.key.name}".`;
+        msg.textContent = 'API key generated. Copy it now (shown once).';
         await loadPublicUserKeys();
       } else {
         msg.textContent = d.error || 'Failed to generate API key.';
