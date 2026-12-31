@@ -478,15 +478,14 @@
             <div class="flat-head">
               <div>
                 <h2>API Keys (Admin Only)</h2>
-                <p>Issue scoped keys (Read Only, Read &amp; Write, or Admin) for SIEM collectors, firewalls, and SOAR playbooks. Send via <code>X-API-Key</code> or <code>Authorization: Bearer</code>.</p>
+                <p>Issue scoped keys (<strong>Read</strong> or <strong>Read/Write</strong>) for SIEM collectors, firewalls, and SOAR playbooks. Send via <code>X-API-Key</code> or <code>Authorization: Bearer</code>.</p>
               </div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
               <input id="newApiKeyName" class="field" style="max-width:280px;" type="text" placeholder="Key name (e.g. Microsoft Sentinel Prod)">
               <select id="newApiKeyScope" class="field" style="max-width:190px;">
-                <option value="read_only">Read Only (SIEM / EDL)</option>
-                <option value="read_write">Read &amp; Write (SOAR)</option>
-                <option value="admin">Admin (Full Access)</option>
+                <option value="read_only">Read (SIEM / EDL)</option>
+                <option value="read_write">Read/Write (SOAR)</option>
               </select>
               <button type="button" class="btn btn-primary" onclick="issueApiKey()">Issue API Key</button>
               <span id="apiKeyMsg" style="font-size:0.79rem; color:var(--accent);"></span>
@@ -523,17 +522,17 @@
                   <tr><th>Method</th><th>Endpoint</th><th>Purpose</th><th>Auth</th></tr>
                 </thead>
                 <tbody>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats</code></td><td>List/search threats (<code>?q=</code>, <code>?category=</code>, <code>?severity=</code>, <code>?since=</code>, <code>?until=</code>)</td><td>Read Only Key</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats</code></td><td>Submit a threat (auto-scrubs PII and correlates overlapping IOCs)</td><td>Read &amp; Write Key</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check</code></td><td>Single-incident lookup of IPs, domains, hashes, or AI prompt signatures</td><td>Read Only Key</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check/bulk</code></td><td>Local-node bulk exact lookup (up to 10,000 IOCs/call, JSON or newline text)</td><td>Read Only Key (Local)</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats</code></td><td>List/search threats (<code>?q=</code>, <code>?category=</code>, <code>?severity=</code>, <code>?since=</code>, <code>?until=</code>)</td><td>Read</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats</code></td><td>Submit a threat (auto-scrubs PII and correlates overlapping IOCs)</td><td>Read/Write</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check</code></td><td>Single-incident lookup of IPs, domains, hashes, or AI prompt signatures</td><td>Read</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check/bulk</code></td><td>Local-node bulk exact lookup (up to 10,000 IOCs/call, JSON or newline text)</td><td>Read (Local)</td></tr>
                   <tr><td><code>POST</code></td><td><code>/api/v1/maitx/scrub-preview</code></td><td>Preview deterministic PII/RFC1918 redaction before submitting</td><td>None</td></tr>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats/{id}/related</code></td><td>Fetch correlated threats sharing indicators or MITRE ATT&amp;CK/ATLAS IDs</td><td>Read Only Key</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/indicators</code></td><td>Append newly discovered indicators to an existing threat</td><td>Read &amp; Write Key</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/sighting</code></td><td>Confirm sighting (+1 corroboration toward verification quorum)</td><td>Read &amp; Write Key</td></tr>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/exports/{format}</code></td><td>Export as <code>stix2</code>, <code>csv</code>, <code>sigma</code>, <code>edl</code>, <code>sentinel-kql</code>, or <code>kpkg</code> (<code>?since=</code>, <code>?until=</code>)</td><td>Read Only Key</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/imports/kpkg</code></td><td>Import SHA-256 verified offline <code>.kpkg</code> bundle on air-gapped nodes</td><td>Read &amp; Write Key</td></tr>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/taxii2/</code></td><td>TAXII 2.1 discovery (root: <code>/api/v1/maitx/taxii2/root/</code>, collection: <code>maitx-verified-all</code>)</td><td>Read Only Key</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats/{id}/related</code></td><td>Fetch correlated threats sharing indicators or MITRE ATT&amp;CK/ATLAS IDs</td><td>Read</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/indicators</code></td><td>Append newly discovered indicators to an existing threat</td><td>Read/Write</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/sighting</code></td><td>Confirm sighting (+1 corroboration toward verification quorum)</td><td>Read/Write</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/exports/{format}</code></td><td>Export as <code>stix2</code>, <code>csv</code>, <code>sigma</code>, <code>edl</code>, <code>sentinel-kql</code>, or <code>kpkg</code> (<code>?since=</code>, <code>?until=</code>)</td><td>Read</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/imports/kpkg</code></td><td>Import SHA-256 verified offline <code>.kpkg</code> bundle on air-gapped nodes</td><td>Read/Write</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/taxii2/</code></td><td>TAXII 2.1 discovery (root: <code>/api/v1/maitx/taxii2/root/</code>, collection: <code>maitx-verified-all</code>)</td><td>Read</td></tr>
                 </tbody>
               </table>
             </div>
@@ -1796,17 +1795,16 @@
       const d = await res.json();
       const keys = d.keys || [];
       if (!keys.length) { tbody.innerHTML = '<tr><td colspan="8" style="color:var(--muted);">No API keys issued yet.</td></tr>'; return; }
-      const scopeLabel = { read_only: 'Read Only', read_write: 'Read & Write', admin: 'Admin' };
+      const scopeLabel = { read_only: 'Read', read_write: 'Read/Write' };
       tbody.innerHTML = keys.map(k => {
-        const sc = k.scope || 'read_only';
+        const sc = (k.scope === 'read_write') ? 'read_write' : 'read_only';
         const updAt = k.updated_at ? new Date(k.updated_at * 1000).toLocaleString() : '—';
         const updBy = k.updated_by || k.issued_by || 'admin';
         const scopeCell = k.revoked
-          ? `<span class="muted-cell">${esc(scopeLabel[sc] || sc)}</span>`
+          ? `<span class="muted-cell">${esc(scopeLabel[sc] || 'Read')}</span>`
           : `<select class="select-compact" onchange="updateApiKeyScope(${k.id}, this.value)">
-               <option value="read_only" ${sc==='read_only'?'selected':''}>Read Only</option>
-               <option value="read_write" ${sc==='read_write'?'selected':''}>Read &amp; Write</option>
-               <option value="admin" ${sc==='admin'?'selected':''}>Admin</option>
+               <option value="read_only" ${sc==='read_only'?'selected':''}>Read</option>
+               <option value="read_write" ${sc==='read_write'?'selected':''}>Read/Write</option>
              </select>`;
         return `
           <tr>
@@ -1819,11 +1817,21 @@
             <td>${k.revoked ? '<span class="sev-cell txt-critical"><i class="dot dot-critical"></i>Revoked</span>' : '<span class="sev-cell txt-low"><i class="dot dot-low"></i>Active</span>'}</td>
             <td style="display:flex; gap:6px;">
               ${k.revoked ? '' : `<button type="button" class="btn btn-sm" onclick="renameApiKey(${k.id}, '${esc(k.name).replace(/'/g, "\\'")}')">Rename</button>`}
-              ${k.revoked ? '' : `<button type="button" class="btn btn-danger btn-sm" onclick="revokeApiKey(${k.id})">Revoke</button>`}
+              ${k.revoked ? '' : `<button type="button" class="btn btn-sm" onclick="revokeApiKey(${k.id})">Revoke</button>`}
+              <button type="button" class="btn btn-danger btn-sm" onclick="deleteApiKey(${k.id}, '${esc(k.name).replace(/'/g, "\\'")}')">Delete</button>
             </td>
           </tr>
         `;
       }).join('');
+    }
+
+    async function deleteApiKey(kid, name) {
+      if (!confirm(`Permanently delete API key "${name}"? This cannot be undone.`)) return;
+      const msg = document.getElementById('apiKeyMsg');
+      const res = await fetch(`/api/v1/maitx/admin/api-keys/${kid}?permanent=true`, { method: 'DELETE' });
+      const d = await res.json();
+      msg.textContent = d.ok ? `Deleted "${name}".` : (d.error || 'Failed to delete key.');
+      await loadApiKeys();
     }
 
     async function updateApiKeyScope(kid, scope) {

@@ -423,7 +423,7 @@ class MAISPAuthStore:
         return {"ok": True}
 
     # --- Admin-Only Scoped API Keys ---
-    VALID_API_SCOPES = ("read_only", "read_write", "admin")
+    VALID_API_SCOPES = ("read_only", "read_write")
 
     def _api_key_dict(self, r: sqlite3.Row) -> dict[str, Any]:
         return {
@@ -493,6 +493,13 @@ class MAISPAuthStore:
                 )
             else:
                 cur = con.execute("UPDATE api_keys SET revoked = 1, updated_at = ? WHERE id = ?", (now, int(key_id)))
+            if cur.rowcount == 0:
+                return {"ok": False, "error": "API key not found."}
+        return {"ok": True}
+
+    def delete_api_key(self, key_id: int) -> dict[str, Any]:
+        with self._conn() as con:
+            cur = con.execute("DELETE FROM api_keys WHERE id = ?", (int(key_id),))
             if cur.rowcount == 0:
                 return {"ok": False, "error": "API key not found."}
         return {"ok": True}

@@ -87,7 +87,8 @@ def _current_user(request: Request) -> dict | None:
     return _get_auth().verify_session_token(token)
 
 
-_API_SCOPE_TO_ROLE = {"read_only": "user", "read_write": "editor", "admin": "admin"}
+# API keys are strictly scoped to Read (user) or Read/Write (editor); admin actions require an authenticated admin session
+_API_SCOPE_TO_ROLE = {"read_only": "user", "read_write": "editor"}
 
 
 def _resolve_api_key(request: Request) -> dict | None:
@@ -98,7 +99,7 @@ def _resolve_api_key(request: Request) -> dict | None:
     if not candidate:
         return None
     if MAISP_API_KEY and candidate == MAISP_API_KEY:
-        return {"id": 0, "name": "env-api-key", "scope": "admin", "issued_by": "env"}
+        return {"id": 0, "name": "env-api-key", "scope": "read_write", "issued_by": "env"}
     return _get_auth().verify_api_key(candidate)
 
 
@@ -612,7 +613,11 @@ async def ep_admin_revoke_api_key(request: Request):
     if err:
         return err
     kid = int(request.path_params["kid"])
-    res = _get_auth().revoke_api_key(kid, revoked_by=str(acting.get("email") or "admin"))
+    permanent = (request.query_params.get("permanent") or "").lower() in ("1", "true", "yes")
+    if permanent:
+        res = _get_auth().delete_api_key(kid)
+    else:
+        res = _get_auth().revoke_api_key(kid, revoked_by=str(acting.get("email") or "admin"))
     return JSONResponse(res, status_code=200 if res.get("ok") else 404)
 
 
