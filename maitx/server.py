@@ -666,6 +666,9 @@ async def ep_admin_update_status(request: Request):
         "update_available": bool(latest and latest != MAITX_VERSION),
         "last_checked_at": cfg.get("last_update_check_at") or 0,
         "check_frequency": cfg.get("update_check_frequency") or "daily",
+        "check_time": cfg.get("update_check_time") or "03:00",
+        "check_dow": cfg.get("update_check_dow", 0),
+        "check_dom": cfg.get("update_check_dom", 1),
         "auto_update_enabled": bool(cfg.get("auto_update_enabled")),
         "airgapped": cfg.get("sharing_mode") == "airgapped",
     })

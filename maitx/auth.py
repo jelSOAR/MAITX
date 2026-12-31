@@ -199,6 +199,9 @@ class MAISPAuthStore:
             "last_sync_at": "0",
             "last_sync_count": "0",
             "update_check_frequency": "daily",
+            "update_check_time": "03:00",
+            "update_check_dow": "0",
+            "update_check_dom": "1",
             "auto_update_enabled": "false",
             "last_update_check_at": "0",
             "latest_available_version": "",
@@ -281,7 +284,7 @@ class MAISPAuthStore:
             "saml_enabled", "saml_idp_entity_id", "saml_sso_url", "saml_x509_cert", "saml_role_attr",
             "oidc_enabled", "oidc_issuer", "oidc_client_id", "oidc_role_claim",
             "upstream_url", "sharing_mode", "sync_interval_hours", "sync_times", "peer_urls", "last_sync_at", "last_sync_count",
-            "update_check_frequency", "auto_update_enabled", "last_update_check_at", "latest_available_version",
+            "update_check_frequency", "update_check_time", "update_check_dow", "update_check_dom", "auto_update_enabled", "last_update_check_at", "latest_available_version",
         ]
         out: dict[str, Any] = {}
         for k in keys:
@@ -293,8 +296,8 @@ class MAISPAuthStore:
                     out[k] = json.loads(val) if val else []
                 except Exception:
                     out[k] = []
-            elif k in ("last_sync_at", "last_sync_count", "sync_interval_hours", "last_update_check_at"):
-                out[k] = int(val or (6 if k == "sync_interval_hours" else 0))
+            elif k in ("last_sync_at", "last_sync_count", "sync_interval_hours", "last_update_check_at", "update_check_dow", "update_check_dom"):
+                out[k] = int(val or (6 if k == "sync_interval_hours" else (1 if k == "update_check_dom" else 0)))
             else:
                 out[k] = val
         out["oidc_client_secret_set"] = bool(self.get_setting("oidc_client_secret", ""))
@@ -306,7 +309,7 @@ class MAISPAuthStore:
             "saml_enabled", "saml_idp_entity_id", "saml_sso_url", "saml_x509_cert", "saml_role_attr",
             "oidc_enabled", "oidc_issuer", "oidc_client_id", "oidc_client_secret", "oidc_role_claim",
             "upstream_url", "sharing_mode", "sync_interval_hours", "sync_times", "peer_urls",
-            "update_check_frequency", "auto_update_enabled",
+            "update_check_frequency", "update_check_time", "update_check_dow", "update_check_dom", "auto_update_enabled",
         }
         for k, v in patch.items():
             if k not in allowed:
@@ -314,6 +317,22 @@ class MAISPAuthStore:
             if k == "sharing_mode" and v not in ("pull_only", "push_only", "bidirectional", "airgapped"):
                 continue
             if k == "update_check_frequency" and str(v).strip().lower() not in ("daily", "weekly", "monthly", "manual"):
+                continue
+            if k == "update_check_time":
+                clean_t = self._clean_sync_times(str(v or "03:00").split(",")[0])
+                self.set_setting(k, clean_t or "03:00")
+                continue
+            if k == "update_check_dow":
+                try:
+                    self.set_setting(k, str(max(0, min(6, int(v)))))
+                except Exception:
+                    pass
+                continue
+            if k == "update_check_dom":
+                try:
+                    self.set_setting(k, str(max(1, min(28, int(v)))))
+                except Exception:
+                    pass
                 continue
             if k in ("require_login", "enforce_mfa", "public_feeds", "saml_enabled", "oidc_enabled", "auto_update_enabled"):
                 self.set_setting(k, "true" if bool(v) else "false")
