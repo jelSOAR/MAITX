@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "maitx"
+version = "1.0.0"
+description = "MAITX — Malware & AI Threat Exchange (plain-English Threat Intel, MITRE ATLAS, TAXII 2.1, STIX 2.1, EDL, Sigma, Sentinel KQL)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "starlette>=0.40.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+]
+
+[project.scripts]
+maitx-server = "maitx.server:main"
+
+[tool.setuptools.packages.find]
+include = ["maitx*"]
+
+[tool.setuptools.package-data]
+maitx = ["templates/*.html"]

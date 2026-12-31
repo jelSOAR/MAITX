@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign In — MAITX Local Node</title>
+  <style>
+    :root {
+      --bg: #070d0c;
+      --surface: #0d1614;
+      --surface-2: #121f1c;
+      --border: rgba(255,255,255,0.09);
+      --accent: #10b981;
+      --text: #eef6f3;
+      --muted: #8ea39b;
+      --err: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      padding: 24px; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    }
+    .card {
+      width: min(420px, 100%); background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 28px;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+    .brand-title { font-weight: 700; font-size: 1.25rem; letter-spacing: -0.02em; }
+    .brand-tag {
+      font-size: 0.72rem; font-weight: 600; color: var(--accent);
+      border: 1px solid rgba(16,185,129,0.35); padding: 2px 8px; border-radius: 4px;
+    }
+    .sub { color: var(--muted); font-size: 0.86rem; margin: 0 0 20px; }
+    label { display: block; font-size: 0.8rem; font-weight: 600; margin: 12px 0 5px; }
+    input {
+      width: 100%; padding: 10px 12px; border-radius: 7px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 0.9rem; outline: none;
+    }
+    input:focus { border-color: var(--accent); }
+    .btn {
+      width: 100%; padding: 10px 14px; border-radius: 7px; font-size: 0.88rem; font-weight: 600;
+      border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+      cursor: pointer; margin-top: 14px;
+    }
+    .btn-primary { background: var(--accent); color: #04130e; border-color: var(--accent); }
+    .btn-primary:hover { filter: brightness(1.08); }
+    .btn:hover { border-color: rgba(16,185,129,0.5); }
+    .err { color: var(--err); font-size: 0.82rem; margin-top: 10px; min-height: 18px; }
+    .divider {
+      display: flex; align-items: center; gap: 10px; margin: 18px 0 10px;
+      color: var(--muted); font-size: 0.76rem; text-transform: uppercase; letter-spacing: 0.06em;
+    }
+    .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+    .demo-box {
+      margin-top: 18px; padding: 12px; border-radius: 8px; background: var(--bg);
+      border: 1px dashed var(--border); font-size: 0.78rem; color: var(--muted);
+    }
+    .demo-box strong { color: var(--text); }
+    .demo-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; }
+    .demo-fill {
+      background: transparent; border: 1px solid var(--border); color: var(--accent);
+      border-radius: 4px; padding: 2px 7px; font-size: 0.72rem; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="brand">
+      <span class="brand-title">MAITX</span>
+      <span class="brand-tag">Local Node</span>
+    </div>
+    <p class="sub">Sign in to access your organization's Malware &amp; AI Threat Exchange.</p>
+
+    <form id="loginForm" onsubmit="doLogin(event)">
+      <label for="email">Email</label>
+      <input id="email" type="email" autocomplete="username" required placeholder="admin@maitx.local">
+
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" required placeholder="Enter password">
+
+      <div id="mfaWrap" style="display:none;">
+        <label for="totp">6-Digit MFA Code (Authenticator App)</label>
+        <input id="totp" type="text" inputmode="numeric" maxlength="6" placeholder="123456">
+      </div>
+
+      <button type="submit" class="btn btn-primary" id="submitBtn">Sign In</button>
+      <div class="err" id="errBox"></div>
+    </form>
+
+    <div id="ssoWrap" style="display:none;">
+      <div class="divider">Enterprise SSO</div>
+      <a id="samlBtn" href="/api/v1/maisp/auth/saml/login" class="btn" style="display:none; text-align:center; text-decoration:none;">Sign in with SAML 2.0 SSO</a>
+      <a id="oidcBtn" href="/api/v1/maisp/auth/oidc/login" class="btn" style="display:none; text-align:center; text-decoration:none;">Sign in with OIDC SSO</a>
+    </div>
+
+    <div id="demoBox" class="demo-box" style="display:none;">
+      <div><strong>Demo Accounts</strong> (disable in production via <code>MAISP_SEED_DEMO=false</code>)</div>
+      <div class="demo-row">
+        <span><strong>Admin:</strong> admin@maitx.local / MAITX-Admin-2026!</span>
+        <button type="button" class="demo-fill" onclick="fillDemo('admin@maitx.local','MAITX-Admin-2026!')">Fill</button>
+      </div>
+      <div class="demo-row">
+        <span><strong>Editor:</strong> editor@maitx.local / MAITX-Editor-2026!</span>
+        <button type="button" class="demo-fill" onclick="fillDemo('editor@maitx.local','MAITX-Editor-2026!')">Fill</button>
+      </div>
+      <div class="demo-row">
+        <span><strong>User:</strong> analyst@maitx.local / MAITX-User-2026!</span>
+        <button type="button" class="demo-fill" onclick="fillDemo('analyst@maitx.local','MAITX-User-2026!')">Fill</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    function fillDemo(e, p) {
+      document.getElementById("email").value = e;
+      document.getElementById("password").value = p;
+    }
+
+    async function loadAuthInfo() {
+      try {
+        const res = await fetch("/api/v1/maisp/auth/config");
+        const cfg = await res.json();
+        if (cfg.demo_hints) document.getElementById("demoBox").style.display = "block";
+        if (cfg.saml_enabled || cfg.oidc_enabled) {
+          document.getElementById("ssoWrap").style.display = "block";
+          if (cfg.saml_enabled) document.getElementById("samlBtn").style.display = "block";
+          if (cfg.oidc_enabled) document.getElementById("oidcBtn").style.display = "block";
+        }
+      } catch (_) {}
+    }
+
+    async function doLogin(ev) {
+      ev.preventDefault();
+      const err = document.getElementById("errBox");
+      err.textContent = "";
+      const email = document.getElementById("email").value.trim();
+      const password = document.getElementById("password").value;
+      const totp_code = document.getElementById("totp").value.trim();
+      try {
+        const res = await fetch("/api/v1/maisp/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, password, totp_code })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          if (data.mfa_required) {
+            document.getElementById("mfaWrap").style.display = "block";
+            document.getElementById("totp").focus();
+          }
+          err.textContent = data.error || "Sign in failed.";
+          return;
+        }
+        window.location.href = "/";
+      } catch (e) {
+        err.textContent = "Unable to reach MAISP server.";
+      }
+    }
+
+    loadAuthInfo();
+  </script>
+</body>
+</html>

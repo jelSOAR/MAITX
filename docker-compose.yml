@@ -1,0 +1,23 @@
+services:
+  maitx:
+    build: .
+    container_name: maitx-node
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    environment:
+      - PORT=8090
+      - MAITX_DATA_DIR=/data
+      # Watermark delta sync: full pull on first install, then ?since=<last_sync>&until=<now> every 6h
+      - MAITX_UPSTREAM_URL=https://jelsoar.com/api/v1/maitx/threats
+      - MAITX_SYNC_INTERVAL_HOURS=6
+      - MAITX_SYNC_ON_STARTUP=true
+      # Optional: require an API key for POST /api/v1/maitx/threats and /sighting
+      # - MAISP_API_KEY=change-me-to-a-long-random-secret
+      # Optional: auto-verify internal submissions on a private org node
+      # - MAISP_AUTO_VERIFY=true
+    volumes:
+      - maitx_data:/data
+
+volumes:
+  maitx_data:
