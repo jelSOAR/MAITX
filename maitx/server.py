@@ -254,7 +254,25 @@ def _sync_single_peer(peer: dict, full: bool = False) -> dict:
                 if rid and res.get("status") != "verified":
                     hub.set_status(int(rid), "verified")
                 imported += 1
-        auth.record_peer_sync(peer["id"], f"OK ({mode}: +{imported})", imported, sync_ts=sync_until)
+        # Pull and apply revocation tombstones so poisoned IOCs purged on the hub are automatically purged locally
+        rev_applied = 0
+        if "/threats" in base_url:
+            rev_base = base_url.rsplit("/threats", 1)[0] + "/revocations"
+            rev_url = _append_time_window(rev_base, prev_sync, sync_until) if prev_sync > 0 else rev_base
+            ok_rev_ssrf, _ = _validate_outbound_url(rev_url)
+            if ok_rev_ssrf:
+                try:
+                    rev_req = urllib.request.Request(rev_url, headers=headers)
+                    with urllib.request.urlopen(rev_req, timeout=15) as rresp:
+                        rdata = json.loads(rresp.read().decode("utf-8", errors="replace"))
+                    revs = rdata.get("revocations") or []
+                    if revs:
+                        rres = hub.apply_revocations(revs)
+                        rev_applied = int(rres.get("revocations_processed") or 0)
+                except Exception:
+                    pass
+        status_note = f"OK ({mode}: +{imported}" + (f", -{rev_applied} revoked)" if rev_applied else ")")
+        auth.record_peer_sync(peer["id"], status_note, imported, sync_ts=sync_until)
         return {
             "ok": True,
             "mode": mode,
@@ -262,6 +280,7 @@ def _sync_single_peer(peer: dict, full: bool = False) -> dict:
             "since": _iso_utc(prev_sync) if prev_sync > 0 else None,
             "until": _iso_utc(sync_until),
             "imported": imported,
+            "revocations_applied": rev_applied,
             "synced_at": sync_until,
         }
     except Exception as exc:
@@ -1176,6 +1195,17 @@ async def ep_export_stix2(request: Request):
     )
 
 
+async def ep_list_revocations(request: Request):
+    denied = _check_feed_read_access(request)
+    if denied:
+        return denied
+    from maitx.v1 import _parse_ts
+    since_raw = request.query_params.get("since") or ""
+    since_ts = _parse_ts(since_raw) or 0
+    revs = _get_hub().list_revocations(since_ts=since_ts)
+    return JSONResponse({"ok": True, "count": len(revs), "revocations": revs})
+
+
 async def ep_export_edl(request: Request):
     denied = _check_feed_read_access(request)
     if denied:
@@ -1183,8 +1213,15 @@ async def ep_export_edl(request: Request):
     ioc_type = request.query_params.get("type") or "all"
     since = request.query_params.get("since") or ""
     until = request.query_params.get("until") or ""
+    max_age_raw = request.query_params.get("max_age_days")
+    max_age_days = None
+    if max_age_raw is not None and str(max_age_raw).strip() != "":
+        try:
+            max_age_days = max(0, int(max_age_raw))
+        except ValueError:
+            max_age_days = None
     return PlainTextResponse(
-        export_edl(_get_hub(), ioc_type=ioc_type, since=since, until=until),
+        export_edl(_get_hub(), ioc_type=ioc_type, since=since, until=until, max_age_days=max_age_days),
         headers={
             "Content-Disposition": f'attachment; filename="maitx-edl-{ioc_type}.txt"',
             "Cache-Control": "public, max-age=300",
@@ -1384,6 +1421,7 @@ _base_routes = [
     Route("/api/v1/maisp/queue/{rid:int}/decide", endpoint=ep_queue_decide, methods=["POST"]),
     Route("/api/v1/maisp/sync", endpoint=ep_sync_now, methods=["POST"]),
     Route("/api/v1/maisp/threats", endpoint=ep_list_threats, methods=["GET"]),
+    Route("/api/v1/maisp/revocations", endpoint=ep_list_revocations, methods=["GET"]),
     Route("/api/v1/maisp/threats/{record_id:int}/related", endpoint=ep_related_threats, methods=["GET"]),
     Route("/api/v1/maisp/threats/{record_id:int}/indicators", endpoint=ep_append_indicators, methods=["POST"]),
     Route("/api/v1/maisp/threats", endpoint=ep_submit_threat, methods=["POST"]),

@@ -41,6 +41,7 @@ MAISP_HUB_DB = DATA_DIR / "maisp_hub.db"
 CORROBORATION_QUORUM = 2
 SENSOR_MAX_AUTO_VERIFY_PER_HOUR = int(os.environ.get("MAITX_SENSOR_HOURLY_CAP", "25"))
 MAX_QUARANTINE_PER_ORG = int(os.environ.get("MAITX_MAX_QUARANTINE_PER_ORG", "25"))
+MAX_TOTAL_IOCS_PER_RECORD = int(os.environ.get("MAITX_MAX_IOCS_PER_RECORD", "250"))
 QUARANTINE_TTL_DAYS = int(os.environ.get("MAITX_QUARANTINE_TTL_DAYS", "14"))
 VALID_CLASSES = ("malware", "ai_attack", "ai_driven", "hybrid")
 VALID_SEVERITIES = ("low", "medium", "high", "critical")
@@ -76,6 +77,46 @@ SAFE_INFRA_DOMAINS = {
     "fortinet.com", "cisco.com", "checkpoint.com", "virustotal.com", "abuse.ch",
     "jelsoar.com", "openai.com", "anthropic.com",
 }
+
+# High-rank consumer, banking, gov, media, and cloud-hosting domains:
+# If an automated single-source OSINT feed reports one of these, hold in quarantine for human review instead of auto-verifying.
+HIGH_RANK_REVIEW_DOMAINS = {
+    "youtube.com", "youtu.be", "facebook.com", "instagram.com", "whatsapp.com", "linkedin.com",
+    "twitter.com", "x.com", "reddit.com", "wikipedia.org", "wikimedia.org", "tiktok.com",
+    "netflix.com", "spotify.com", "amazon.com", "ebay.com", "walmart.com", "target.com",
+    "adobe.com", "oracle.com", "ibm.com", "sap.com", "vmware.com", "broadcom.com",
+    "notion.so", "figma.com", "canva.com", "mailchimp.com", "calendly.com", "airtable.com",
+    "vercel.app", "netlify.app", "herokuapp.com", "pages.dev", "workers.dev", "firebaseapp.com",
+    "web.app", "azurewebsites.net", "s3.amazonaws.com", "storage.googleapis.com", "blob.core.windows.net",
+    "digitalocean.com", "linode.com", "hetzner.com", "ovh.net", "cloudflare.pages.dev",
+    "chase.com", "bankofamerica.com", "wellsfargo.com", "citibank.com", "capitalone.com",
+    "americanexpress.com", "schwab.com", "fidelity.com", "vanguard.com", "irs.gov",
+    "usa.gov", "nih.gov", "cdc.gov", "who.int", "cisa.gov", "nist.gov", "nasa.gov",
+    "nytimes.com", "bbc.co.uk", "bbc.com", "cnn.com", "reuters.com", "apnews.com",
+    "stackoverflow.com", "stackexchange.com", "rubygems.org", "nuget.org", "maven.org",
+    "crates.io", "huggingface.co", "kaggle.com", "discord.com", "discordapp.com", "telegram.org",
+}
+
+
+def is_high_rank_review_ioc(value: str) -> bool:
+    """Return True if a domain or URL's host matches a high-rank benign domain requiring manual review."""
+    raw = (value or "").strip().lower()
+    if not raw:
+        return False
+    host = raw
+    if "://" in raw:
+        try:
+            from urllib.parse import urlparse
+            host = (urlparse(raw).hostname or "").strip().lower()
+        except Exception:
+            host = raw
+    host = host.rstrip(".")
+    if not host or "." not in host:
+        return False
+    for dom in HIGH_RANK_REVIEW_DOMAINS:
+        if host == dom or host.endswith("." + dom):
+            return True
+    return False
 
 # Indirect prompt-injection patterns targeting downstream AI SOC agents (e.g. jelSI)
 _PROMPT_INJECTION_PATTERNS: list[re.Pattern[str]] = [
@@ -474,6 +515,7 @@ class MAISPHubEngine:
                 """
             )
             # Normalized B-tree IOC index for O(log N) correlation across 100k+ threats (zero LIMIT 500 blind spot)
+            # + Revocation tombstones for propagating emergency purges to synced local MAITX nodes
             c.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS maitx_ioc_index (
@@ -485,8 +527,22 @@ class MAISPHubEngine:
                 CREATE INDEX IF NOT EXISTS idx_maitx_ioc_val ON maitx_ioc_index(ioc_value);
                 CREATE INDEX IF NOT EXISTS idx_maitx_ioc_rid ON maitx_ioc_index(record_id);
                 CREATE INDEX IF NOT EXISTS idx_maitx_title_low ON maisp_hub_records(LOWER(title));
+
+                CREATE TABLE IF NOT EXISTS maitx_revocations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ioc_value TEXT NOT NULL,
+                    record_id INTEGER,
+                    reason TEXT NOT NULL DEFAULT 'emergency_purge',
+                    revoked_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_maitx_rev_ts ON maitx_revocations(revoked_at);
+                CREATE INDEX IF NOT EXISTS idx_maitx_rev_val ON maitx_revocations(ioc_value);
                 """
             )
+            try:
+                c.execute("ALTER TABLE maisp_hub_records ADD COLUMN community_sightings INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                pass
             # One-time backfill if upgrading an existing database
             idx_cnt = int(c.execute("SELECT COUNT(*) FROM maitx_ioc_index").fetchone()[0])
             if idx_cnt == 0:
@@ -670,6 +726,7 @@ class MAISPHubEngine:
             "containment_playbook": row["containment_playbook"] or "",
             "status": row["status"],
             "sightings": int(row["sightings"] or 1),
+            "community_sightings": int(row["community_sightings"] or 0) if "community_sightings" in row.keys() else 0,
             "corroborating_orgs": len(orgs),
             "created_at": int(row["created_at"]),
             "updated_at": int(row["updated_at"]),
@@ -831,12 +888,16 @@ class MAISPHubEngine:
                 if new_status == "quarantine" and (auto_verify or (can_promote and len(orgs) >= CORROBORATION_QUORUM)):
                     new_status = "verified"
 
-                # Merge newly discovered IOCs & MITRE IDs without duplicating existing ones
+                # Merge newly discovered IOCs & MITRE IDs without duplicating existing ones (capped at MAX_TOTAL_IOCS_PER_RECORD)
                 merged_iocs = list(existing_iocs)
                 added_iocs = 0
+                capped_iocs = 0
                 for ind in novel_iocs:
                     k = (str(ind.get("type") or "").lower(), str(ind.get("value") or "").strip().lower())
                     if k[1] and k not in seen_ioc_keys:
+                        if len(merged_iocs) >= MAX_TOTAL_IOCS_PER_RECORD:
+                            capped_iocs += 1
+                            continue
                         seen_ioc_keys.add(k)
                         merged_iocs.append(ind)
                         added_iocs += 1
@@ -909,9 +970,13 @@ class MAISPHubEngine:
             merged_iocs = list(json.loads(existing["iocs_json"] or "[]"))
             seen = {(str(i.get("type") or "").lower(), str(i.get("value") or "").strip().lower()) for i in merged_iocs}
             added = 0
+            capped = 0
             for ind in clean.get("iocs", []):
                 k = (str(ind.get("type") or "").lower(), str(ind.get("value") or "").strip().lower())
                 if k[1] and k not in seen:
+                    if len(merged_iocs) >= MAX_TOTAL_IOCS_PER_RECORD:
+                        capped += 1
+                        continue
                     seen.add(k)
                     merged_iocs.append(ind)
                     added += 1
@@ -925,7 +990,7 @@ class MAISPHubEngine:
                 self._sync_ioc_index(c, int(rec_id), merged_iocs)
             c.commit()
             row = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(rec_id),)).fetchone()
-            return {"ok": True, "added": added, "redactions": redactions, "record": self._row_to_dict(row)}
+            return {"ok": True, "added": added, "capped": capped, "redactions": redactions, "record": self._row_to_dict(row)}
 
     def get_verified_feed(self, *, max_tlp: str = "TLP:GREEN", limit: int = 1000) -> dict[str, Any]:
         """Return verified downstream MAISP feed with SHA-256 digest for jelSI-SOAR / jelSOAR subscribers."""
@@ -967,8 +1032,8 @@ class MAISPHubEngine:
             row = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(rec_id),)).fetchone()
             return self._row_to_dict(row) if row else None
 
-    def emergency_purge_ioc(self, ioc_value: str) -> dict[str, Any]:
-        """Emergency kill-switch: immediately strip a poisoned IOC from all live records (quarantining empty ones)."""
+    def emergency_purge_ioc(self, ioc_value: str, *, reason: str = "emergency_purge", record_tombstone: bool = True) -> dict[str, Any]:
+        """Emergency kill-switch: immediately strip a poisoned IOC from all live records and record a sync tombstone."""
         needle = (ioc_value or "").strip().lower()
         if not needle:
             return {"ok": False, "error": "ioc_value is required."}
@@ -991,8 +1056,56 @@ class MAISPHubEngine:
                     (json.dumps(kept), new_status, now, int(r["id"])),
                 )
                 self._sync_ioc_index(c, int(r["id"]), kept)
+            if record_tombstone:
+                c.execute(
+                    "INSERT INTO maitx_revocations (ioc_value, record_id, reason, revoked_at) VALUES (?, ?, ?, ?)",
+                    (needle, None, (reason or "emergency_purge")[:120], now),
+                )
             c.commit()
-        return {"ok": True, "purged_ioc": needle, "records_updated": affected, "records_quarantined": quarantined}
+        return {"ok": True, "purged_ioc": needle, "records_updated": affected, "records_quarantined": quarantined, "tombstone_recorded": record_tombstone}
+
+    def list_revocations(self, *, since_ts: int = 0, limit: int = 1000) -> list[dict[str, Any]]:
+        """Return IOC revocation tombstones since `since_ts` (epoch seconds) so downstream nodes can purge poisoned IOCs."""
+        import datetime
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT id, ioc_value, record_id, reason, revoked_at FROM maitx_revocations WHERE revoked_at >= ? ORDER BY revoked_at ASC, id ASC LIMIT ?",
+                (max(0, int(since_ts or 0)), max(1, min(5000, int(limit)))),
+            ).fetchall()
+        out = []
+        for r in rows:
+            ts = int(r["revoked_at"])
+            out.append({
+                "id": int(r["id"]),
+                "ioc_value": r["ioc_value"],
+                "record_id": int(r["record_id"]) if r["record_id"] is not None else None,
+                "reason": r["reason"] or "emergency_purge",
+                "revoked_at": ts,
+                "revoked_at_iso": datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            })
+        return out
+
+    def apply_revocations(self, revocations: list[dict[str, Any]]) -> dict[str, Any]:
+        """Apply incoming revocation tombstones from an upstream MAITX Hub/Peer locally (idempotent)."""
+        applied = 0
+        records_updated = 0
+        seen: set[str] = set()
+        for rev in (revocations or []):
+            if not isinstance(rev, dict):
+                continue
+            val = str(rev.get("ioc_value") or "").strip().lower()
+            if not val or val in seen:
+                continue
+            seen.add(val)
+            res = self.emergency_purge_ioc(
+                val,
+                reason=f"upstream:{str(rev.get('reason') or 'revoked')[:80]}",
+                record_tombstone=True,
+            )
+            if res.get("ok"):
+                applied += 1
+                records_updated += int(res.get("records_updated") or 0)
+        return {"ok": True, "revocations_processed": applied, "records_updated": records_updated}
 
     def prune_stale_quarantine(self, max_age_days: int = QUARANTINE_TTL_DAYS) -> int:
         """Delete uncorroborated quarantine rows older than max_age_days to prevent DB bloat."""

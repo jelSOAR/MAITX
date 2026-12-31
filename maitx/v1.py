@@ -74,6 +74,7 @@ def format_maisp_v1_record(rec: Dict[str, Any]) -> Dict[str, Any]:
         "status": status,
         "confidence": confidence,
         "sightings": sightings,
+        "community_sightings": int(rec.get("community_sightings") or 0),
         "source_count": source_count,
         "multi_source_corroborated": source_count >= 2,
         "what_happened": rec.get("summary", ""),
@@ -379,8 +380,11 @@ def corroborate_threat_v1(hub: MAISPHubEngine, record_id: int, org_key: str = ""
         orgs = json.loads(row["org_hashes_json"] or "[]")
         if can_promote and org_fp not in orgs:
             orgs.append(org_fp)
-        # Only trusted (can_promote=True) sightings inflate confidence-bearing sightings count
+        # Only trusted (can_promote=True) sightings inflate confidence-bearing sightings count;
+        # free community accounts increment community_sightings separately (immune to Sybil confidence inflation).
         new_sightings = int(row["sightings"] or 1) + (1 if can_promote else 0)
+        cur_comm = int(row["community_sightings"] or 0) if "community_sightings" in row.keys() else 0
+        new_comm = cur_comm + (0 if can_promote else 1)
         new_status = row["status"]
         if can_promote and new_status == "quarantine" and len(orgs) >= CORROBORATION_QUORUM:
             new_status = "verified"
@@ -389,8 +393,8 @@ def corroborate_threat_v1(hub: MAISPHubEngine, record_id: int, org_key: str = ""
             (int(record_id), org_fp, now),
         )
         c.execute(
-            "UPDATE maisp_hub_records SET sightings = ?, org_hashes_json = ?, status = ?, updated_at = ? WHERE id = ?",
-            (new_sightings, json.dumps(orgs), new_status, now, int(record_id)),
+            "UPDATE maisp_hub_records SET sightings = ?, community_sightings = ?, org_hashes_json = ?, status = ?, updated_at = ? WHERE id = ?",
+            (new_sightings, new_comm, json.dumps(orgs), new_status, now, int(record_id)),
         )
         c.commit()
         updated = c.execute("SELECT * FROM maisp_hub_records WHERE id = ?", (int(record_id),)).fetchone()
@@ -521,19 +525,44 @@ def taxii2_collection_objects(hub: MAISPHubEngine, limit: int = 200) -> Dict[str
 
 # ==================== EDL (FIREWALLS), CSV (SPLUNK/SIEM), SIGMA & SENTINEL KQL ====================
 
-def export_edl(hub: MAISPHubEngine, ioc_type: str = "all", since: str = "", until: str = "") -> str:
-    """Plain-text External Dynamic List (1 indicator per line) for Palo Alto PAN-OS, FortiGate & Cisco FTD."""
+def export_edl(
+    hub: MAISPHubEngine,
+    ioc_type: str = "all",
+    since: str = "",
+    until: str = "",
+    max_age_days: Optional[int] = None,
+) -> str:
+    """Plain-text External Dynamic List (1 indicator per line) for Palo Alto PAN-OS, FortiGate & Cisco FTD.
+
+    Applies an active-window TTL (default 30 days, configurable via MAITX_EDL_IP_TTL_DAYS or max_age_days;
+    0 disables TTL) to ephemeral network IOCs (ip, domain, url) to prevent stale recycled-IP false positives.
+    """
+    import os
+    import time
+
     want = (ioc_type or "all").strip().lower()
+    if max_age_days is None:
+        try:
+            ttl_days = max(0, int(os.environ.get("MAITX_EDL_IP_TTL_DAYS", "30")))
+        except ValueError:
+            ttl_days = 30
+    else:
+        ttl_days = max(0, int(max_age_days))
+
     feed = hub.get_verified_feed()
     feed_sha = str(feed.get("sha256") or "")
+    cache_key = f"{want}:ttl={ttl_days}"
     if not since and not until:
-        cached = _export_cache_get("edl", feed_sha, want)
+        cached = _export_cache_get("edl", feed_sha, cache_key)
         if cached is not None:
             return cached
-    lines: List[str] = [f"# MAITX External Dynamic List (type={want}) — https://jelsoar.com/maitx"]
+    ttl_cutoff = (int(time.time()) - ttl_days * 86400) if ttl_days > 0 else 0
+    ephemeral_types = {"ip", "domain", "url"}
+    lines: List[str] = [f"# MAITX External Dynamic List (type={want}, active_ttl_days={ttl_days}) — https://jelsoar.com/maitx"]
     seen = set()
     rows = _filter_raw_by_date(list(feed.get("records") or []), since=since, until=until)
     for r in rows:
+        rec_ts = int(r.get("updated_at") or r.get("created_at") or 0)
         for ind in (r.get("iocs") or []):
             t = str(ind.get("type") or "").lower()
             v = str(ind.get("value") or "").strip()
@@ -541,11 +570,13 @@ def export_edl(hub: MAISPHubEngine, ioc_type: str = "all", since: str = "", unti
                 continue
             if want != "all" and t != want:
                 continue
+            if ttl_cutoff > 0 and t in ephemeral_types and rec_ts > 0 and rec_ts < ttl_cutoff:
+                continue
             seen.add(v)
             lines.append(v)
     out = "\n".join(lines) + "\n"
     if not since and not until:
-        return _export_cache_set("edl", feed_sha, out, want)
+        return _export_cache_set("edl", feed_sha, out, cache_key)
     return out
 
 

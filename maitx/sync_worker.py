@@ -20,10 +20,12 @@ import time
 import urllib.request
 from typing import Any
 
-from maitx.hub import MAISPHubEngine
+from maitx.hub import MAISPHubEngine, is_high_rank_review_ioc
 
 DEFAULT_INTERVAL_HOURS = 6
+MAX_AUTO_VERIFY_PER_SOURCE = int(os.environ.get("MAITX_OSINT_BATCH_CAP", "40"))
 _LAST_RUN_SUMMARY: dict[str, Any] = {"ran": False, "last_run_at": 0, "sources": {}}
+_SYNC_BATCH_AUTO_VERIFIED: dict[str, int] = {}
 
 
 def _http_get_text(url: str, headers: dict[str, str] | None = None, timeout: int = 20) -> str:
@@ -45,11 +47,26 @@ def _http_post_json(url: str, payload: dict[str, Any], headers: dict[str, str] |
 
 
 def _upsert_verified(hub: MAISPHubEngine, record: dict[str, Any], org_id: str) -> bool:
-    res = hub.submit_upstream(record, org_identity=org_id)
-    rid = (res.get("record") or {}).get("id")
+    """Submit an automated Layer-A OSINT record with high-rank benign domain & spike circuit-breaker guards."""
+    iocs = record.get("iocs") if isinstance(record.get("iocs"), list) else []
+    hits_high_rank = any(
+        str(i.get("type") or "").lower() in ("domain", "url") and is_high_rank_review_ioc(str(i.get("value") or ""))
+        for i in iocs
+        if isinstance(i, dict)
+    )
+    src_cnt = _SYNC_BATCH_AUTO_VERIFIED.get(org_id, 0)
+    spike_tripped = src_cnt >= MAX_AUTO_VERIFY_PER_SOURCE
+
+    res = hub.submit_upstream(record, org_identity=org_id, can_promote=not (hits_high_rank or spike_tripped))
+    rec = res.get("record") or {}
+    rid = rec.get("id")
     if rid:
-        if (res.get("record") or {}).get("status") != "verified":
+        if hits_high_rank or spike_tripped:
+            # Hold suspicious high-rank domain or sudden volume spike in quarantine for human review
+            return True
+        if rec.get("status") != "verified":
             hub.set_status(int(rid), "verified")
+            _SYNC_BATCH_AUTO_VERIFIED[org_id] = src_cnt + 1
         return True
     return False
 
@@ -430,6 +447,7 @@ def sync_emerging_threats(hub: MAISPHubEngine) -> int:
 def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
     """Run all Layer-A OSINT + MITRE ATLAS pullers synchronously and return a summary."""
     target_hub = hub or MAISPHubEngine()
+    _SYNC_BATCH_AUTO_VERIFIED.clear()
     results: dict[str, Any] = {}
     for name, fn in [
         ("cisa_kev", sync_cisa_kev),
