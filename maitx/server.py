@@ -1,4 +1,4 @@
-"""MAISP Standalone Node — Self-Hosted Malware & AI Attack Info Sharing Platform.
+"""MAISP Standalone Node â€” Self-Hosted Malware & AI Attack Info Sharing Platform.
 
 Runs the full plain-English `maisp/1.0` web portal and API (TAXII 2.1 for Microsoft Sentinel,
 STIX 2.1, PAN-OS/FortiGate EDL, CSV, Sigma YAML, Sentinel KQL, offline .kpkg export) with:
@@ -628,7 +628,7 @@ async def ep_admin_revoke_api_key(request: Request):
 
 # --- Admin: Version & Update Management (Online + Air-Gapped Offline Upload) ---
 def _fetch_remote_maitx_version() -> dict:
-    url = os.environ.get("MAITX_UPDATE_CHECK_URL", "https://raw.githubusercontent.com/jwillbee/MAITX/main/pyproject.toml").strip()
+    url = os.environ.get("MAITX_UPDATE_CHECK_URL", "https://raw.githubusercontent.com/jelsoar/MAITX/main/pyproject.toml").strip()
     ok_ssrf, ssrf_err = _validate_outbound_url(url)
     if not ok_ssrf:
         return {"ok": False, "error": f"SSRF guard blocked update URL: {ssrf_err}"}
@@ -709,7 +709,7 @@ async def ep_admin_update_apply(request: Request):
         return err
     if _get_auth().get_admin_settings().get("sharing_mode") == "airgapped":
         return JSONResponse({"ok": False, "error": "Air-gapped mode is enabled. Use offline update upload instead."}, status_code=400)
-    pkg_url = os.environ.get("MAITX_UPDATE_TARBALL_URL", "https://github.com/jwillbee/MAITX/archive/refs/heads/main.tar.gz").strip()
+    pkg_url = os.environ.get("MAITX_UPDATE_TARBALL_URL", "https://github.com/jelsoar/MAITX/archive/refs/heads/main.tar.gz").strip()
     ok_ssrf, ssrf_err = _validate_outbound_url(pkg_url)
     if not ok_ssrf:
         return JSONResponse({"ok": False, "error": f"SSRF guard blocked update URL: {ssrf_err}"}, status_code=400)

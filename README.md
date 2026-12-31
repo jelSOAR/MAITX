@@ -1,4 +1,4 @@
-# MAITX — Malware & AI Threat Exchange
+# MAITX â€” Malware & AI Threat Exchange
 
 MAITX is an open, self-hostable threat intelligence platform unifying classic Malware IOCs (IPs, domains, URLs, file hashes, CVEs, Sigma rules) with **MITRE ATLAS** AI/LLM attack patterns (`ai_attack`) and autonomous AI-driven / swarm threats (`ai_driven`).
 
@@ -33,7 +33,7 @@ Built on a flat, plain-English `maitx/1.0` schema, MAITX is designed for direct 
 
 1. **Clone the repository onto your server:**
    ```bash
-   git clone https://github.com/jwillbee/MAITX.git /opt/maitx
+   git clone https://github.com/jelsoar/MAITX.git /opt/maitx
    cd /opt/maitx
    ```
 
@@ -90,7 +90,7 @@ Built on a flat, plain-English `maitx/1.0` schema, MAITX is designed for direct 
 ```bash
 python3 -m venv /opt/maitx-venv
 source /opt/maitx-venv/bin/activate
-pip install git+https://github.com/jwillbee/MAITX.git
+pip install git+https://github.com/jelsoar/MAITX.git
 
 export HOST=127.0.0.1
 export PORT=8090
@@ -146,9 +146,9 @@ curl -s "https://maitx.corp.example/api/v1/maitx/exports/edl?type=ip" \
 
 ## Role Documentation
 
-- **[User / Analyst Guide](docs/USER_GUIDE.md)** — Searching threats, interpreting categories (`malware`, `ai_attack`, `ai_driven`, `hybrid`), exporting IOCs/rules, and managing account MFA.
-- **[Editor Guide](docs/EDITOR_GUIDE.md)** — Submitting sanitized threats, appending indicators, working the Quarantine Review Queue, running delta syncs, and importing/exporting `.kpkg` offline packs.
-- **[Administrator Guide](docs/ADMIN_GUIDE.md)** — Production hardening, RBAC user management, SAML 2.0 / OIDC SSO, API key lifecycle, external OSINT connectors, and backup/recovery.
+- **[User / Analyst Guide](docs/USER_GUIDE.md)** â€” Searching threats, interpreting categories (`malware`, `ai_attack`, `ai_driven`, `hybrid`), exporting IOCs/rules, and managing account MFA.
+- **[Editor Guide](docs/EDITOR_GUIDE.md)** â€” Submitting sanitized threats, appending indicators, working the Quarantine Review Queue, running delta syncs, and importing/exporting `.kpkg` offline packs.
+- **[Administrator Guide](docs/ADMIN_GUIDE.md)** â€” Production hardening, RBAC user management, SAML 2.0 / OIDC SSO, API key lifecycle, external OSINT connectors, and backup/recovery.
 
 ---
 

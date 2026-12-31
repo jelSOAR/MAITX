@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MAITX — Malware &amp; AI Threat Intelligence</title>
+  <title>MAITX â€” Malware &amp; AI Threat Intelligence</title>
   <meta name="description" content="Plain-English, API-first Malware and MITRE ATLAS AI Attack threat intelligence platform with native TAXII 2.1, STIX 2.1, EDL, CSV, and Sigma exports.">
   <meta name="theme-color" content="#070d0c">
   <style>
@@ -262,7 +262,7 @@
         <div class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
         <div>
           <div class="brand-name">MAITX</div>
-          <div class="brand-sub" id="nodeModeTag">maitx/1.0 · public</div>
+          <div class="brand-sub" id="nodeModeTag">maitx/1.0 Â· public</div>
         </div>
       </div>
 
@@ -452,7 +452,7 @@
             <div class="flat-head">
               <div>
                 <h2>My MAITX API Key</h2>
-                <p id="publicAcctTierLine">Generate 1 active API key for automated reads, single-incident lookups, exports, and sighting confirmations (revoke to rotate). Need bulk lookups, multiple scoped keys, or private threat publishing? Deploy a free <a href="https://github.com/jwillbee/MAITX" target="_blank" style="color:var(--accent);">self-hosted MAITX node</a>.</p>
+                <p id="publicAcctTierLine">Generate 1 active API key for automated reads, single-incident lookups, exports, and sighting confirmations (revoke to rotate). Need bulk lookups, multiple scoped keys, or private threat publishing? Deploy a free <a href="https://github.com/jelsoar/MAITX" target="_blank" style="color:var(--accent);">self-hosted MAITX node</a>.</p>
               </div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
@@ -460,7 +460,7 @@
               <span id="pubKeyMsg" style="font-size:0.79rem; color:var(--accent);"></span>
             </div>
             <div id="pubKeyReveal" style="display:none; margin-bottom:14px;">
-              <div class="section-lbl" style="margin-top:0;">New MAITX API Key — Copy Now (Shown Once)</div>
+              <div class="section-lbl" style="margin-top:0;">New MAITX API Key â€” Copy Now (Shown Once)</div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <div class="code-box" id="pubKeyValue" style="flex:1; margin:0;"></div>
                 <button type="button" class="btn" onclick="copyCodeBox('pubKeyValue')">Copy</button>
@@ -493,7 +493,7 @@
               <span id="apiKeyMsg" style="font-size:0.79rem; color:var(--accent);"></span>
             </div>
             <div id="issuedKeyReveal" style="display:none; margin-bottom:14px;">
-              <div class="section-lbl" style="margin-top:0;">New API Key — Copy Now (Shown Once)</div>
+              <div class="section-lbl" style="margin-top:0;">New API Key â€” Copy Now (Shown Once)</div>
               <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
                 <div class="code-box" id="issuedKeyValue" style="flex:1; margin:0;"></div>
                 <button type="button" class="btn" onclick="copyIssuedKey()">Copy</button>
@@ -537,7 +537,7 @@
             </div>
 
             <h3 style="font-size:16px; font-weight:700; color:var(--text); margin:22px 0 4px; padding-top:16px; border-top:1px solid var(--border); letter-spacing:-0.01em;">MAITX Local Node API</h3>
-            <p style="font-size:12.5px; color:var(--muted); margin:0 0 12px;">Self-hosted MAITX nodes (<a href="https://github.com/jwillbee/MAITX" target="_blank" style="color:var(--accent);">github.com/jwillbee/MAITX</a>) include every Public Hub endpoint above plus high-throughput bulk lookups, full Read/Write publishing, multi-key RBAC, external intel connectors, per-connection delta sync, and air-gapped <code>.kpkg</code> imports.</p>
+            <p style="font-size:12.5px; color:var(--muted); margin:0 0 12px;">Self-hosted MAITX nodes (<a href="https://github.com/jelsoar/MAITX" target="_blank" style="color:var(--accent);">github.com/jelsoar/MAITX</a>) include every Public Hub endpoint above plus high-throughput bulk lookups, full Read/Write publishing, multi-key RBAC, external intel connectors, per-connection delta sync, and air-gapped <code>.kpkg</code> imports.</p>
             <div style="overflow-x:auto; margin-bottom:20px;">
               <table class="data-tbl">
                 <thead>
@@ -655,7 +655,7 @@
         </div>
       </section>
 
-      <!-- Panel: Settings (Admin Only — Enterprise Auth + Version & Updates) -->
+      <!-- Panel: Settings (Admin Only â€” Enterprise Auth + Version & Updates) -->
       <section id="panel-settings" class="panel">
         <div class="workspace-pad">
           <div class="flat-section">
@@ -706,7 +706,7 @@
             <div class="flat-head">
               <div>
                 <h2>MAITX Version &amp; Updates</h2>
-                <p id="updateStatusLine">Installed version: <strong id="curVersionVal">--</strong> · Latest available: <strong id="latestVersionVal">--</strong> · Last checked: <span id="lastUpdateCheckVal">Never</span></p>
+                <p id="updateStatusLine">Installed version: <strong id="curVersionVal">--</strong> Â· Latest available: <strong id="latestVersionVal">--</strong> Â· Last checked: <span id="lastUpdateCheckVal">Never</span></p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="btn" id="checkUpdateBtn" onclick="checkForUpdates()">Check for Updates</button>
@@ -778,7 +778,7 @@
 
       <footer class="footer-bar">
         <span>Deterministic PII, RFC1918, and secret scrubbing enforced on every submission.</span>
-        <span id="footerPromo">Pair with <a href="/products">jelSOAR</a> for automated Tier 0–4 AI triage and response.</span>
+        <span id="footerPromo">Pair with <a href="/products">jelSOAR</a> for automated Tier 0â€“4 AI triage and response.</span>
       </footer>
     </div>
   </div>
@@ -802,7 +802,7 @@
       <div id="hubRegFields" style="display:none;">
         <label class="field-lbl">Full Name</label>
         <input id="hubAuthName" class="field" type="text" placeholder="Jane Doe">
-        <label class="field-lbl">Organization (optional — corporate domains qualify for Verified Org tier)</label>
+        <label class="field-lbl">Organization (optional â€” corporate domains qualify for Verified Org tier)</label>
         <input id="hubAuthOrg" class="field" type="text" placeholder="Acme Security">
       </div>
       <label class="field-lbl">Email</label>
@@ -853,7 +853,7 @@
           <li><strong>Flat <code>maitx/1.0</code> Schema:</strong> Plain-English threat records with native TAXII 2.1, STIX 2.1, EDL, CSV, Sigma YAML, Sentinel KQL, and offline <code>.kpkg</code> support.</li>
           <li><strong>Indexed Cross-Source Correlation:</strong> Automatically correlates overlapping IPs, hashes, domains, and URL hosts across sources, highlighting multi-source corroboration.</li>
           <li><strong>Zero-Leak Privacy Scrubber:</strong> Redacts RFC1918 IPs, emails, internal hostnames, and secrets before storage or external sharing.</li>
-          <li><strong>Source &amp; Docs:</strong> <a href="https://github.com/jwillbee/MAITX" target="_blank" style="color:var(--accent);">github.com/jwillbee/MAITX</a></li>
+          <li><strong>Source &amp; Docs:</strong> <a href="https://github.com/jelsoar/MAITX" target="_blank" style="color:var(--accent);">github.com/jelsoar/MAITX</a></li>
         </ul>
       </div>
       <div id="guide-user" class="guide-pane" style="display:none;">
@@ -898,7 +898,7 @@
         <option value="stix2">STIX 2.1 Bundle (.json)</option>
         <option value="csv">Flat CSV Lookup (.csv)</option>
         <option value="sigma">Sigma Detection Rules (.yml)</option>
-        <option value="edl">Firewall External Dynamic List — EDL (.txt)</option>
+        <option value="edl">Firewall External Dynamic List â€” EDL (.txt)</option>
         <option value="kql">Microsoft Sentinel KQL Query (.kql)</option>
         <option value="json">MAITX Plain-English JSON (maitx/1.0)</option>
         <option value="kpkg" id="expOptKpkg" style="display:none;">Offline jelSI Knowledge Pack (.kpkg)</option>
@@ -1029,7 +1029,7 @@
       <label class="field-lbl">Provider Preset</label>
       <select id="connProvider" class="field" onchange="applyConnectorPreset(this.value)">
         <option value="urlhaus">URLhaus API (abuse.ch)</option>
-        <option value="feodotracker">Feodo Tracker (abuse.ch — Botnet C2)</option>
+        <option value="feodotracker">Feodo Tracker (abuse.ch â€” Botnet C2)</option>
         <option value="cisa_kev">CISA KEV (Known Exploited Vulnerabilities)</option>
         <option value="virustotal">VirusTotal API v3</option>
         <option value="alienvault_otx">AlienVault OTX Pulses</option>
@@ -1185,7 +1185,7 @@
         if (kpkgOpt) kpkgOpt.style.display = 'block';
         if (info.user) {
           const u = info.user;
-          document.getElementById('nodeModeTag').textContent = `local · ${u.role}`;
+          document.getElementById('nodeModeTag').textContent = `local Â· ${u.role}`;
           const rui = document.getElementById('railUserInfo');
           rui.style.display = 'block';
           rui.innerHTML = `<strong>${esc(u.display_name || u.email)}</strong>${esc(u.email)}`;
@@ -1217,7 +1217,7 @@
         }
         if (info.last_sync_at) {
           document.getElementById('syncStatusLine').textContent =
-            `Mode: ${info.sharing_mode} · Last sync: ${new Date(info.last_sync_at * 1000).toLocaleString()} (${info.last_sync_count} records)`;
+            `Mode: ${info.sharing_mode} Â· Last sync: ${new Date(info.last_sync_at * 1000).toLocaleString()} (${info.last_sync_count} records)`;
         }
       } catch (_) {}
     }
@@ -1263,7 +1263,7 @@
         const rui = document.getElementById('railUserInfo');
         if (HUB_ACCOUNT) {
           rui.style.display = 'block';
-          rui.innerHTML = `<strong>${esc(HUB_ACCOUNT.display_name || HUB_ACCOUNT.email)}</strong>${esc(HUB_ACCOUNT.email)} · ${esc(HUB_ACCOUNT.trust_tier)}`;
+          rui.innerHTML = `<strong>${esc(HUB_ACCOUNT.display_name || HUB_ACCOUNT.email)}</strong>${esc(HUB_ACCOUNT.email)} Â· ${esc(HUB_ACCOUNT.trust_tier)}`;
           document.getElementById('publicAuthBtn').style.display = 'none';
           document.getElementById('logoutBtn').style.display = 'flex';
           document.getElementById('publicApiKeyGate').style.display = 'none';
@@ -1835,7 +1835,7 @@
         if (ag) ag.checked = (s.sharing_mode === 'airgapped');
         if (s.last_sync_at) {
           const dt = new Date(s.last_sync_at * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-          document.getElementById('syncStatusLine').textContent = `Last global sync: ${dt} (${s.last_sync_count || 0} record(s) imported)` + (s.sharing_mode === 'airgapped' ? ' · AIR-GAPPED (OFFLINE)' : '');
+          document.getElementById('syncStatusLine').textContent = `Last global sync: ${dt} (${s.last_sync_count || 0} record(s) imported)` + (s.sharing_mode === 'airgapped' ? ' Â· AIR-GAPPED (OFFLINE)' : '');
         }
         document.getElementById('cfgRequireLogin').checked = !!s.require_login;
         document.getElementById('cfgEnforceMfa').checked = !!s.enforce_mfa;
@@ -1960,7 +1960,7 @@
           if (d.update_available) {
             showUpdateBanner(`Update Available: MAITX v${d.latest_version} is ready to install (currently running v${d.current_version}).`, 'available');
           } else {
-            showUpdateBanner(`You are up to date — running MAITX v${d.current_version} (checked ${new Date().toLocaleTimeString()}).`, 'ok');
+            showUpdateBanner(`You are up to date â€” running MAITX v${d.current_version} (checked ${new Date().toLocaleTimeString()}).`, 'ok');
           }
           await loadUpdateStatus();
         } else {
@@ -2080,7 +2080,7 @@
       const scopeLabel = { read_only: 'Read', read_write: 'Read/Write' };
       tbody.innerHTML = keys.map(k => {
         const sc = (k.scope === 'read_write') ? 'read_write' : 'read_only';
-        const updAt = k.updated_at ? new Date(k.updated_at * 1000).toLocaleString() : '—';
+        const updAt = k.updated_at ? new Date(k.updated_at * 1000).toLocaleString() : 'â€”';
         const updBy = k.updated_by || k.issued_by || 'admin';
         const scopeCell = k.revoked
           ? `<span class="muted-cell">${esc(scopeLabel[sc] || 'Read')}</span>`
@@ -2331,8 +2331,8 @@
       });
       if (res.ok) {
         document.getElementById('syncSaveMsg').textContent = isAirgapped
-          ? 'Global Air-Gapped mode enabled — all automated network syncs paused.'
-          : 'Online sync mode active — per-connection schedules enabled.';
+          ? 'Global Air-Gapped mode enabled â€” all automated network syncs paused.'
+          : 'Online sync mode active â€” per-connection schedules enabled.';
       }
     }
 
