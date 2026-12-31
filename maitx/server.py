@@ -211,89 +211,110 @@ def _validate_outbound_url(url: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-def _sync_from_feeds(full: bool = False) -> dict:
+def _sync_single_peer(peer: dict, full: bool = False) -> dict:
+    """Run watermark-delta sync for a single configured MAITX Hub/Peer connection."""
     auth = _get_auth()
     cfg = auth.get_admin_settings()
-    mode_cfg = cfg.get("sharing_mode") or "pull_only"
-    if mode_cfg == "airgapped":
-        return {"ok": True, "imported": 0, "mode": "airgapped", "message": "Air-gapped mode enabled; external sync skipped."}
-    if mode_cfg == "push_only":
-        return {"ok": True, "imported": 0, "mode": "push_only", "message": "Outbound-only mode enabled; inbound pull skipped."}
-    urls = []
-    if cfg.get("upstream_url"):
-        urls.append(cfg["upstream_url"])
-    for p in cfg.get("peer_urls") or []:
-        if p and p not in urls:
-            urls.append(p)
+    if cfg.get("sharing_mode") == "airgapped":
+        return {"ok": True, "imported": 0, "mode": "airgapped", "message": "Global air-gapped mode enabled; sync skipped."}
+    sdir = peer.get("sync_direction") or "pull_only"
+    if sdir == "disabled":
+        return {"ok": True, "imported": 0, "mode": "disabled", "message": "Sync disabled for this connection."}
+    if sdir == "push_only":
+        return {"ok": True, "imported": 0, "mode": "push_only", "message": "Outbound-only direction; inbound pull skipped."}
+    base_url = (peer.get("url") or "").strip()
+    ok_ssrf, ssrf_err = _validate_outbound_url(base_url)
+    if not ok_ssrf:
+        auth.record_peer_sync(peer["id"], f"Blocked: {ssrf_err}", 0)
+        return {"ok": False, "imported": 0, "error": f"SSRF guard blocked ({ssrf_err})"}
     hub = _get_hub()
     sync_until = int(time.time())
-    prev_sync = 0 if full else int(cfg.get("last_sync_at") or 0)
+    prev_sync = 0 if full else int(peer.get("last_sync_at") or 0)
     mode = "full_bootstrap" if prev_sync <= 0 else "delta"
+    url = _append_time_window(base_url, prev_sync, sync_until)
+    headers = {"User-Agent": "MAITX-Standalone/1.0"}
+    if peer.get("api_key"):
+        headers["X-API-Key"] = peer["api_key"]
     imported = 0
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        records = data.get("threats") or data.get("records") or []
+        for rec in records:
+            if isinstance(rec, dict) and rec.get("title"):
+                norm = _normalize_sync_record(rec)
+                res = hub.submit_upstream(norm, org_identity=f"peer:{peer['name']}", can_promote=True, auto_verify=True)
+                rid = res.get("id")
+                if rid and res.get("status") != "verified":
+                    hub.set_status(int(rid), "verified")
+                imported += 1
+        auth.record_peer_sync(peer["id"], f"OK ({mode}: +{imported})", imported, sync_ts=sync_until)
+        return {
+            "ok": True,
+            "mode": mode,
+            "peer": peer["name"],
+            "since": _iso_utc(prev_sync) if prev_sync > 0 else None,
+            "until": _iso_utc(sync_until),
+            "imported": imported,
+            "synced_at": sync_until,
+        }
+    except Exception as exc:
+        auth.record_peer_sync(peer["id"], f"Error: {exc}", 0)
+        return {"ok": False, "imported": 0, "error": str(exc)}
+
+
+def _sync_from_feeds(full: bool = False) -> dict:
+    """Sync all enabled MAITX peers that allow inbound pull."""
+    auth = _get_auth()
+    cfg = auth.get_admin_settings()
+    if cfg.get("sharing_mode") == "airgapped":
+        return {"ok": True, "imported": 0, "mode": "airgapped", "message": "Air-gapped mode enabled; external sync skipped."}
+    peers = [p for p in auth.list_peers(include_secret=True) if p.get("enabled") and p.get("sync_direction") in ("pull_only", "bidirectional")]
+    total_imported = 0
     errors = []
-    for base_url in urls:
-        ok_ssrf, ssrf_err = _validate_outbound_url(base_url)
-        if not ok_ssrf:
-            errors.append(f"{base_url}: SSRF guard blocked ({ssrf_err})")
-            continue
-        url = _append_time_window(base_url, prev_sync, sync_until)
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": "MAITX-Standalone/1.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="replace"))
-            records = data.get("threats") or data.get("records") or []
-            for rec in records:
-                if isinstance(rec, dict) and rec.get("title"):
-                    norm = _normalize_sync_record(rec)
-                    res = hub.submit_upstream(norm, org_identity="upstream-sync", can_promote=True, auto_verify=True)
-                    rid = res.get("id")
-                    if rid and res.get("status") != "verified":
-                        hub.set_status(int(rid), "verified")
-                    imported += 1
-        except Exception as exc:
-            errors.append(f"{url}: {exc}")
-    # Only advance the watermark if all sources succeeded so failed windows auto-recover next run
-    if not errors and urls:
-        auth.set_setting("last_sync_at", str(sync_until))
-        auth.set_setting("last_sync_count", str(imported))
+    modes = []
+    for p in peers:
+        r = _sync_single_peer(p, full=full)
+        total_imported += int(r.get("imported") or 0)
+        if r.get("mode"):
+            modes.append(r["mode"])
+        if not r.get("ok") and r.get("error"):
+            errors.append(f"{p['name']}: {r['error']}")
+    now = int(time.time())
+    if not errors and peers:
+        auth.set_setting("last_sync_at", str(now))
+        auth.set_setting("last_sync_count", str(total_imported))
     return {
         "ok": len(errors) == 0,
-        "mode": mode,
-        "since": _iso_utc(prev_sync) if prev_sync > 0 else None,
-        "until": _iso_utc(sync_until),
-        "imported": imported,
-        "synced_at": sync_until,
-        "sources": len(urls),
+        "mode": modes[0] if modes else "delta",
+        "imported": total_imported,
+        "synced_at": now,
+        "sources": len(peers),
         "errors": errors,
     }
 
 
-def _seconds_until_next_sync_time(sync_times_str: str) -> float | None:
-    """Return seconds until the next configured HH:MM UTC sync time, or None if none configured."""
-    times = []
-    for part in (sync_times_str or "").split(","):
-        p = part.strip()
-        if len(p) == 5 and p[2] == ":":
-            hh, mm = p.split(":", 1)
-            if hh.isdigit() and mm.isdigit() and 0 <= int(hh) <= 23 and 0 <= int(mm) <= 59:
-                times.append((int(hh), int(mm)))
-    if not times:
-        return None
-    now = datetime.datetime.now(datetime.timezone.utc)
-    best: float | None = None
-    for hh, mm in times:
-        target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if target <= now + datetime.timedelta(seconds=5):
-            target += datetime.timedelta(days=1)
-        delta = (target - now).total_seconds()
-        if best is None or delta < best:
-            best = delta
-    return best
+def _connection_is_due(conn: dict, now_ts: int, now_hhmm: str) -> bool:
+    """Evaluate whether an individual peer or external connector is due to sync now."""
+    if not conn.get("enabled"):
+        return False
+    sdir = conn.get("sync_direction") or "pull_only"
+    if sdir not in ("pull_only", "bidirectional"):
+        return False
+    last_ts = int(conn.get("last_sync_at") or 0)
+    times_str = (conn.get("sync_times") or "").strip()
+    if times_str:
+        slots = [t.strip() for t in times_str.split(",") if t.strip()]
+        return now_hhmm in slots and (now_ts - last_ts) >= 90
+    hrs = int(conn.get("sync_interval_hours") or 0)
+    if hrs <= 0:
+        return False
+    return (now_ts - last_ts) >= (hrs * 3600)
 
 
 async def _recurring_sync_loop() -> None:
-    """Background watermark-delta sync scheduler for standalone local MAITX nodes."""
-    # Optional initial bootstrap/delta sync on startup
+    """Per-connection watermark-delta sync scheduler checking each MAITX peer & external connector independently."""
     startup_flag = (
         os.environ.get("MAITX_SYNC_ON_STARTUP")
         or os.environ.get("MAISP_SYNC_ON_STARTUP")
@@ -307,31 +328,26 @@ async def _recurring_sync_loop() -> None:
             print(f"[MAITX] Startup sync error: {exc}", flush=True)
 
     while True:
+        await asyncio.sleep(60)
         try:
-            cfg = _get_auth().get_admin_settings()
-            hours = int(cfg.get("sync_interval_hours") or 0)
-            next_tod = _seconds_until_next_sync_time(cfg.get("sync_times") or "")
-            if next_tod is not None:
-                sleep_sec = max(60.0, next_tod)
-            else:
-                sleep_sec = max(300.0, hours * 3600.0) if hours > 0 else 3600.0
-        except Exception:
-            hours = 6
-            next_tod = None
-            sleep_sec = 6 * 3600.0
-        await asyncio.sleep(sleep_sec)
-        if hours <= 0 and next_tod is None:
-            continue
-        try:
-            res = await asyncio.to_thread(_sync_from_feeds)
-            if res.get("mode") not in ("airgapped", "push_only"):
-                print(
-                    f"[MAITX] Scheduled {res.get('mode')} sync ({res.get('since') or 'bootstrap'} -> {res.get('until')}): "
-                    f"imported {res.get('imported', 0)} records.",
-                    flush=True,
-                )
+            auth = _get_auth()
+            if auth.get_admin_settings().get("sharing_mode") == "airgapped":
+                continue
+            now_dt = datetime.datetime.now(datetime.timezone.utc)
+            now_ts = int(now_dt.timestamp())
+            now_hhmm = now_dt.strftime("%H:%M")
+
+            for peer in auth.list_peers(include_secret=True):
+                if _connection_is_due(peer, now_ts, now_hhmm):
+                    res = await asyncio.to_thread(_sync_single_peer, peer)
+                    print(f"[MAITX] Scheduled peer sync '{peer['name']}': imported {res.get('imported', 0)}", flush=True)
+
+            for conn in auth.list_connectors(include_secret=True):
+                if _connection_is_due(conn, now_ts, now_hhmm):
+                    res = await asyncio.to_thread(_pull_external_connector, conn, 15)
+                    print(f"[MAITX] Scheduled connector sync '{conn['name']}': imported {res.get('imported', 0)}", flush=True)
         except Exception as exc:
-            print(f"[MAITX] Scheduled sync error: {exc}", flush=True)
+            print(f"[MAITX] Scheduled sync tick error: {exc}", flush=True)
 
 
 @asynccontextmanager
@@ -757,6 +773,54 @@ def _pull_external_connector(conn: dict, limit: int = 15) -> dict:
     return {"ok": True, "http_status": http_status, "imported": imported, "status": status_msg}
 
 
+# --- MAITX Hub & Peer Connections Endpoints ---
+async def ep_list_peers(request: Request):
+    _u, err = _require_role(request, "user")
+    if err:
+        return err
+    return JSONResponse({"peers": _get_auth().list_peers()})
+
+
+async def ep_create_peer(request: Request):
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    body = await request.json()
+    res = _get_auth().create_peer(body if isinstance(body, dict) else {})
+    return JSONResponse(res, status_code=201 if res.get("ok") else 400)
+
+
+async def ep_update_peer(request: Request):
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    pid = int(request.path_params["pid"])
+    body = await request.json()
+    res = _get_auth().update_peer(pid, body if isinstance(body, dict) else {})
+    return JSONResponse(res, status_code=200 if res.get("ok") else 400)
+
+
+async def ep_delete_peer(request: Request):
+    _u, err = _require_role(request, "admin")
+    if err:
+        return err
+    pid = int(request.path_params["pid"])
+    res = _get_auth().delete_peer(pid)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 404)
+
+
+async def ep_sync_peer(request: Request):
+    _u, err = _require_role(request, "editor")
+    if err:
+        return err
+    pid = int(request.path_params["pid"])
+    peer = _get_auth().get_peer(pid, include_secret=True)
+    if not peer:
+        return JSONResponse({"ok": False, "error": "MAITX peer not found."}, status_code=404)
+    res = await asyncio.to_thread(_sync_single_peer, peer)
+    return JSONResponse(res, status_code=200 if res.get("ok") else 502)
+
+
 async def ep_list_connectors(request: Request):
     _u, err = _require_role(request, "user")
     if err:
@@ -1171,6 +1235,11 @@ _base_routes = [
     Route("/api/v1/maisp/admin/api-keys", endpoint=ep_admin_issue_api_key, methods=["POST"]),
     Route("/api/v1/maisp/admin/api-keys/{kid:int}", endpoint=ep_admin_update_api_key, methods=["PATCH"]),
     Route("/api/v1/maisp/admin/api-keys/{kid:int}", endpoint=ep_admin_revoke_api_key, methods=["DELETE"]),
+    Route("/api/v1/maisp/peers", endpoint=ep_list_peers, methods=["GET"]),
+    Route("/api/v1/maisp/peers", endpoint=ep_create_peer, methods=["POST"]),
+    Route("/api/v1/maisp/peers/{pid:int}", endpoint=ep_update_peer, methods=["PATCH"]),
+    Route("/api/v1/maisp/peers/{pid:int}", endpoint=ep_delete_peer, methods=["DELETE"]),
+    Route("/api/v1/maisp/peers/{pid:int}/sync", endpoint=ep_sync_peer, methods=["POST"]),
     Route("/api/v1/maisp/connectors", endpoint=ep_list_connectors, methods=["GET"]),
     Route("/api/v1/maisp/connectors", endpoint=ep_create_connector, methods=["POST"]),
     Route("/api/v1/maisp/connectors/{cid:int}", endpoint=ep_update_connector, methods=["PATCH"]),

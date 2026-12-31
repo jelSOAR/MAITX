@@ -422,14 +422,16 @@
               <div>
                 <h2>MAITX Hub &amp; Peer Connections</h2>
               </div>
+              <button type="button" class="btn btn-primary" id="addPeerBtn" style="display:none;" onclick="openModal('addPeerModal')">+ Add MAITX Peer</button>
             </div>
-            <label class="field-lbl">Upstream MAITX Hub URL</label>
-            <input id="cfgUpstreamUrl" class="field" type="text" placeholder="https://jelsoar.com/api/v1/maitx/threats">
-            <label class="field-lbl">Trusted Peer MAITX Node URLs (one per line)</label>
-            <textarea id="cfgPeerUrls" class="field" rows="3" placeholder="https://maitx.partner-org.example/api/v1/maitx/threats"></textarea>
-            <div style="margin-top:12px; display:flex; align-items:center; gap:10px;">
-              <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Connections</button>
-              <span id="peersSaveMsg" style="font-size:0.79rem; color:var(--accent);"></span>
+            <div id="peerActionMsg" style="font-size:0.79rem; color:var(--accent); margin-bottom:8px;"></div>
+            <div style="overflow-x:auto;">
+              <table class="data-tbl">
+                <thead>
+                  <tr><th>Name</th><th>Endpoint URL</th><th>Auth</th><th>Last Sync</th><th>Status</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="peersTbody"><tr><td colspan="6" style="color:var(--muted);">Loading MAITX peers...</td></tr></tbody>
+              </table>
             </div>
           </div>
 
@@ -584,49 +586,31 @@
         </div>
       </section>
 
-      <!-- Panel: Sync Schedule (Editor+ trigger, Admin schedule config) -->
+      <!-- Panel: Sync Schedule (Per-Connection Schedule Manager) -->
       <section id="panel-sync" class="panel">
         <div class="workspace-pad">
           <div class="flat-section">
             <div class="flat-head">
               <div>
-                <h2>Sync Schedule &amp; Direction</h2>
-                <p id="syncStatusLine">Configure automated watermark delta sync intervals, preferred UTC run times, and sync direction.</p>
+                <h2>Sync Schedule Manager</h2>
+                <p id="syncStatusLine">Configure sync direction, interval, and preferred UTC run times independently for each connected MAITX peer and external threat intel source.</p>
               </div>
-              <div style="display:flex; gap:8px;">
+              <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <label style="display:inline-flex; align-items:center; gap:6px; font-size:0.8rem; color:var(--muted); margin-right:6px;">
+                  <input type="checkbox" id="cfgAirgappedMode" onchange="toggleAirgappedMode(this.checked)"> Air-Gapped (Offline)
+                </label>
                 <a class="btn" href="/api/v1/maitx/exports/kpkg">Export Offline .kpkg</a>
-                <button type="button" class="btn btn-primary" onclick="triggerSync()">Sync Now</button>
+                <button type="button" class="btn btn-primary" onclick="triggerSync()">Sync All Now</button>
               </div>
             </div>
-            <div id="syncConfigWrap">
-              <div class="grid-2">
-                <div>
-                  <label class="field-lbl">Sync Direction</label>
-                  <select id="cfgSharingMode" class="field">
-                    <option value="pull_only">Inbound Only (Pull from Hub, Peers &amp; Connectors)</option>
-                    <option value="push_only">Outbound Only (Share Sanitized Findings Out)</option>
-                    <option value="bidirectional">Bidirectional (Inbound Pull &amp; Outbound Sharing)</option>
-                    <option value="airgapped">Air-Gapped (Offline — Manual .kpkg Only)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-lbl">Sync Interval</label>
-                  <select id="cfgSyncInterval" class="field">
-                    <option value="1">Every 1 hour</option>
-                    <option value="3">Every 3 hours</option>
-                    <option value="6">Every 6 hours</option>
-                    <option value="12">Every 12 hours</option>
-                    <option value="24">Daily (Every 24 hours)</option>
-                    <option value="0">Manual Only (Scheduled Sync Disabled)</option>
-                  </select>
-                </div>
-              </div>
-              <label class="field-lbl">Preferred Sync Times — UTC (optional, comma-separated HH:MM, e.g. <code>00:00, 06:00, 12:00, 18:00</code>)</label>
-              <input id="cfgSyncTimes" class="field" type="text" placeholder="Leave blank to run on the interval above, or enter UTC times like 02:00, 14:00">
-              <div style="margin-top:12px; display:flex; align-items:center; gap:10px;">
-                <button type="button" class="btn btn-primary" onclick="saveAdminSettings()">Save Schedule</button>
-                <span id="syncSaveMsg" style="font-size:0.79rem; color:var(--accent);"></span>
-              </div>
+            <div id="syncSaveMsg" style="font-size:0.79rem; color:var(--accent); margin-bottom:8px;"></div>
+            <div style="overflow-x:auto;">
+              <table class="data-tbl">
+                <thead>
+                  <tr><th>Connection</th><th>Direction</th><th>Interval</th><th>UTC Times (HH:MM)</th><th>Last Sync</th><th>Actions</th></tr>
+                </thead>
+                <tbody id="syncScheduleTbody"><tr><td colspan="6" style="color:var(--muted);">Loading sync schedules...</td></tr></tbody>
+              </table>
             </div>
           </div>
         </div>
@@ -865,6 +849,49 @@
     </div>
   </div>
 
+  <!-- Add MAITX Peer Modal -->
+  <div id="addPeerModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('addPeerModal')">
+    <div class="modal" style="width:min(540px, 100%);">
+      <div class="modal-head">
+        <h2>Add MAITX Hub / Peer Connection</h2>
+        <button type="button" class="btn btn-sm" onclick="closeModal('addPeerModal')">Close</button>
+      </div>
+      <label class="field-lbl">Connection Name</label>
+      <input id="peerName" class="field" type="text" placeholder="e.g. Partner SOC MAITX Node">
+      <label class="field-lbl">MAITX Feed Endpoint URL</label>
+      <input id="peerUrl" class="field" type="text" placeholder="https://maitx.partner-org.example/api/v1/maitx/threats">
+      <label class="field-lbl">Peer API Key (optional)</label>
+      <input id="peerApiKey" class="field" type="password" placeholder="maitx_live_... (leave blank for public hub)">
+      <div class="grid-2">
+        <div>
+          <label class="field-lbl">Initial Sync Direction</label>
+          <select id="peerDirection" class="field">
+            <option value="pull_only">Inbound Only</option>
+            <option value="bidirectional">Bidirectional</option>
+            <option value="push_only">Outbound Only</option>
+            <option value="disabled">Disabled</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-lbl">Sync Interval</label>
+          <select id="peerInterval" class="field">
+            <option value="6">Every 6 hours</option>
+            <option value="1">Every 1 hour</option>
+            <option value="3">Every 3 hours</option>
+            <option value="12">Every 12 hours</option>
+            <option value="24">Daily (24 hours)</option>
+            <option value="0">Manual Only</option>
+          </select>
+        </div>
+      </div>
+      <div style="margin-top:14px; display:flex; justify-content:flex-end; gap:8px;">
+        <button type="button" class="btn" onclick="closeModal('addPeerModal')">Cancel</button>
+        <button type="button" class="btn btn-primary" onclick="createPeer()">Save Peer</button>
+      </div>
+      <div id="addPeerMsg" style="font-size:0.79rem; color:#fca5a5; margin-top:8px;"></div>
+    </div>
+  </div>
+
   <!-- Add External Connector Modal -->
   <div id="addConnectorModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('addConnectorModal')">
     <div class="modal" style="width:min(520px, 100%);">
@@ -1007,7 +1034,11 @@
       if (btn) btn.classList.add('active');
       document.getElementById('activePageTitle').textContent = PAGE_TITLES[name] || 'MAITX';
       if (name === 'integrations') {
-        if (NODE_INFO.mode === 'standalone') loadConnectors();
+        if (NODE_INFO.mode === 'standalone') {
+          loadConnectors();
+          loadPeers();
+          loadSyncSchedule();
+        }
         if (NODE_INFO.user && NODE_INFO.user.role === 'admin') loadApiKeys();
       }
       if (name === 'queue') loadQueue();
@@ -1048,6 +1079,8 @@
             document.getElementById('tabAdminBtn').style.display = 'flex';
             document.getElementById('apiKeysAdminBox').style.display = 'block';
             document.getElementById('maitxPeersBox').style.display = 'block';
+            const apb = document.getElementById('addPeerBtn');
+            if (apb) apb.style.display = 'inline-flex';
             document.getElementById('addConnectorBtn').style.display = 'inline-flex';
           } else {
             document.getElementById('syncConfigWrap').style.display = 'none';
@@ -1670,14 +1703,11 @@
       }
       if (sRes.ok) {
         const s = await sRes.json();
-        document.getElementById('cfgSharingMode').value = s.sharing_mode || 'pull_only';
-        document.getElementById('cfgSyncInterval').value = String(s.sync_interval_hours ?? 6);
-        document.getElementById('cfgSyncTimes').value = s.sync_times || '';
-        document.getElementById('cfgUpstreamUrl').value = s.upstream_url || '';
-        document.getElementById('cfgPeerUrls').value = (s.peer_urls || []).join('\n');
+        const ag = document.getElementById('cfgAirgappedMode');
+        if (ag) ag.checked = (s.sharing_mode === 'airgapped');
         if (s.last_sync_at) {
           const dt = new Date(s.last_sync_at * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-          document.getElementById('syncStatusLine').textContent = `Last sync: ${dt} (${s.last_sync_count || 0} record(s) imported) · Mode: ${s.sharing_mode || 'pull_only'}`;
+          document.getElementById('syncStatusLine').textContent = `Last global sync: ${dt} (${s.last_sync_count || 0} record(s) imported)` + (s.sharing_mode === 'airgapped' ? ' · AIR-GAPPED (OFFLINE)' : '');
         }
         document.getElementById('cfgRequireLogin').checked = !!s.require_login;
         document.getElementById('cfgEnforceMfa').checked = !!s.enforce_mfa;
@@ -1733,11 +1763,7 @@
 
     async function saveAdminSettings() {
       const payload = {
-        sharing_mode: document.getElementById('cfgSharingMode').value,
-        sync_interval_hours: parseInt(document.getElementById('cfgSyncInterval').value, 10),
-        sync_times: document.getElementById('cfgSyncTimes').value.trim(),
-        upstream_url: document.getElementById('cfgUpstreamUrl').value.trim(),
-        peer_urls: document.getElementById('cfgPeerUrls').value.split('\n').map(s => s.trim()).filter(Boolean),
+        sharing_mode: (document.getElementById('cfgAirgappedMode') && document.getElementById('cfgAirgappedMode').checked) ? 'airgapped' : 'pull_only',
         require_login: document.getElementById('cfgRequireLogin').checked,
         enforce_mfa: document.getElementById('cfgEnforceMfa').checked,
         public_feeds: document.getElementById('cfgPublicFeeds').checked,
@@ -1932,6 +1958,169 @@
     async function deleteConnector(cid) {
       await fetch(`/api/v1/maitx/connectors/${cid}`, { method: 'DELETE' });
       await loadConnectors();
+      await loadSyncSchedule();
+    }
+
+    /* MAITX Peers & Unified Per-Connection Sync Schedule Manager */
+    async function loadPeers() {
+      const tbody = document.getElementById('peersTbody');
+      if (!tbody) return;
+      const res = await fetch('/api/v1/maitx/peers');
+      if (!res.ok) { tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">Unable to load MAITX peers.</td></tr>'; return; }
+      const d = await res.json();
+      const rows = d.peers || [];
+      if (!rows.length) { tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No MAITX hub or peer connections configured yet.</td></tr>'; return; }
+      const role = (NODE_INFO.user && NODE_INFO.user.role) || 'user';
+      const canSync = role === 'editor' || role === 'admin';
+      const isAdmin = role === 'admin';
+      tbody.innerHTML = rows.map(p => `
+        <tr>
+          <td><strong>${esc(p.name)}</strong></td>
+          <td class="num-cell" style="max-width:260px; overflow:hidden; text-overflow:ellipsis;">${esc(p.url)}</td>
+          <td class="num-cell">${p.has_api_key ? esc(p.api_key_masked) : 'None'}</td>
+          <td class="muted-cell">${p.last_sync_at ? new Date(p.last_sync_at * 1000).toLocaleString() : 'Never'}</td>
+          <td class="muted-cell">${esc(p.last_status || 'Ready')}</td>
+          <td style="display:flex; gap:6px;">
+            ${canSync ? `<button type="button" class="btn btn-sm" onclick="syncPeer(${p.id})">Sync Now</button>` : ''}
+            ${isAdmin ? `<button type="button" class="btn btn-danger btn-sm" onclick="deletePeer(${p.id})">Delete</button>` : ''}
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    async function createPeer() {
+      const msg = document.getElementById('addPeerMsg');
+      const res = await fetch('/api/v1/maitx/peers', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: document.getElementById('peerName').value.trim(),
+          url: document.getElementById('peerUrl').value.trim(),
+          api_key: document.getElementById('peerApiKey').value.trim(),
+          sync_direction: document.getElementById('peerDirection').value,
+          sync_interval_hours: parseInt(document.getElementById('peerInterval').value, 10),
+        })
+      });
+      const d = await res.json();
+      if (d.ok) {
+        document.getElementById('peerName').value = '';
+        document.getElementById('peerUrl').value = '';
+        document.getElementById('peerApiKey').value = '';
+        closeModal('addPeerModal');
+        await loadPeers();
+        await loadSyncSchedule();
+      } else {
+        msg.textContent = d.error || 'Failed to add peer.';
+      }
+    }
+
+    async function syncPeer(pid) {
+      const pmsg = document.getElementById('peerActionMsg');
+      const smsg = document.getElementById('syncSaveMsg');
+      if (pmsg) pmsg.textContent = 'Syncing MAITX peer...';
+      if (smsg) smsg.textContent = 'Syncing MAITX peer...';
+      const res = await fetch(`/api/v1/maitx/peers/${pid}/sync`, { method: 'POST' });
+      const d = await res.json();
+      const txt = d.ok ? (d.message || `Synced ${d.imported || 0} record(s) (${d.mode || 'delta'}).`) : ('Sync error: ' + (d.error || 'failed'));
+      if (pmsg) pmsg.textContent = txt;
+      if (smsg) smsg.textContent = txt;
+      await loadPeers();
+      await loadSyncSchedule();
+      await loadThreats();
+    }
+
+    async function deletePeer(pid) {
+      await fetch(`/api/v1/maitx/peers/${pid}`, { method: 'DELETE' });
+      await loadPeers();
+      await loadSyncSchedule();
+    }
+
+    async function toggleAirgappedMode(isAirgapped) {
+      const res = await fetch('/api/v1/maitx/admin/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sharing_mode: isAirgapped ? 'airgapped' : 'pull_only' })
+      });
+      if (res.ok) {
+        document.getElementById('syncSaveMsg').textContent = isAirgapped
+          ? 'Global Air-Gapped mode enabled — all automated network syncs paused.'
+          : 'Online sync mode active — per-connection schedules enabled.';
+      }
+    }
+
+    async function loadSyncSchedule() {
+      const tbody = document.getElementById('syncScheduleTbody');
+      if (!tbody) return;
+      const [pRes, cRes] = await Promise.all([fetch('/api/v1/maitx/peers'), fetch('/api/v1/maitx/connectors')]);
+      const peers = pRes.ok ? ((await pRes.json()).peers || []) : [];
+      const conns = cRes.ok ? ((await cRes.json()).connectors || []) : [];
+      const all = [
+        ...peers.map(p => ({ kind: 'peer', id: p.id, name: p.name, sub: p.url, tag: 'MAITX Peer', dir: p.sync_direction || 'pull_only', hrs: p.sync_interval_hours ?? 6, times: p.sync_times || '', last: p.last_sync_at || 0, status: p.last_status || 'Ready' })),
+        ...conns.map(c => ({ kind: 'connector', id: c.id, name: c.name, sub: c.provider, tag: 'External', dir: c.sync_direction || 'pull_only', hrs: c.sync_interval_hours ?? 6, times: c.sync_times || '', last: c.last_sync_at || 0, status: c.last_status || 'Ready' })),
+      ];
+      if (!all.length) {
+        tbody.innerHTML = '<tr><td colspan="6" style="color:var(--muted);">No connections configured yet. Add a MAITX Peer or External Connector in Integrations.</td></tr>';
+        return;
+      }
+      const role = (NODE_INFO.user && NODE_INFO.user.role) || 'user';
+      const isAdmin = role === 'admin';
+      const canSync = role === 'editor' || role === 'admin';
+      tbody.innerHTML = all.map(item => {
+        const key = `${item.kind}_${item.id}`;
+        const dis = isAdmin ? '' : 'disabled';
+        return `
+          <tr>
+            <td>
+              <strong>${esc(item.name)}</strong>
+              <span class="cat-badge" style="margin-left:6px; font-size:0.68rem;">${esc(item.tag)}</span>
+              <div class="threat-sub-cell" style="max-width:220px;">${esc(item.sub)}</div>
+            </td>
+            <td>
+              <select id="sdir_${key}" class="select-compact" ${dis}>
+                <option value="pull_only" ${item.dir==='pull_only'?'selected':''}>Inbound Only</option>
+                <option value="push_only" ${item.dir==='push_only'?'selected':''}>Outbound Only</option>
+                <option value="bidirectional" ${item.dir==='bidirectional'?'selected':''}>Bidirectional</option>
+                <option value="disabled" ${item.dir==='disabled'?'selected':''}>Disabled</option>
+              </select>
+            </td>
+            <td>
+              <select id="shrs_${key}" class="select-compact" ${dis}>
+                <option value="1" ${Number(item.hrs)===1?'selected':''}>Every 1h</option>
+                <option value="3" ${Number(item.hrs)===3?'selected':''}>Every 3h</option>
+                <option value="6" ${Number(item.hrs)===6?'selected':''}>Every 6h</option>
+                <option value="12" ${Number(item.hrs)===12?'selected':''}>Every 12h</option>
+                <option value="24" ${Number(item.hrs)===24?'selected':''}>Daily (24h)</option>
+                <option value="0" ${Number(item.hrs)===0?'selected':''}>Manual Only</option>
+              </select>
+            </td>
+            <td>
+              <input id="stimes_${key}" class="field" style="padding:5px 8px; font-size:0.78rem; min-width:130px;" type="text" value="${esc(item.times)}" placeholder="e.g. 02:00, 14:00" ${dis}>
+            </td>
+            <td class="muted-cell">
+              ${item.last ? new Date(item.last * 1000).toLocaleString() : 'Never'}
+              <div style="font-size:0.71rem;">${esc(item.status)}</div>
+            </td>
+            <td style="display:flex; gap:6px;">
+              ${isAdmin ? `<button type="button" class="btn btn-primary btn-sm" onclick="saveConnectionSchedule('${item.kind}', ${item.id})">Save</button>` : ''}
+              ${canSync ? `<button type="button" class="btn btn-sm" onclick="${item.kind === 'peer' ? `syncPeer(${item.id})` : `syncConnector(${item.id})`}">Sync</button>` : ''}
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function saveConnectionSchedule(kind, id) {
+      const key = `${kind}_${id}`;
+      const payload = {
+        sync_direction: document.getElementById(`sdir_${key}`).value,
+        sync_interval_hours: parseInt(document.getElementById(`shrs_${key}`).value, 10),
+        sync_times: document.getElementById(`stimes_${key}`).value.trim(),
+      };
+      const endpoint = kind === 'peer' ? `/api/v1/maitx/peers/${id}` : `/api/v1/maitx/connectors/${id}`;
+      const res = await fetch(endpoint, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+      });
+      const d = await res.json();
+      document.getElementById('syncSaveMsg').textContent = d.ok ? 'Connection schedule saved.' : (d.error || 'Failed to save schedule.');
+      await loadSyncSchedule();
     }
 
     /* Multi-Language API Docs */

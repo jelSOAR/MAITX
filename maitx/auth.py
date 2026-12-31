@@ -140,9 +140,26 @@ class MAISPAuthStore:
                     auth_header_name TEXT NOT NULL DEFAULT 'X-API-Key',
                     api_key TEXT NOT NULL DEFAULT '',
                     enabled INTEGER NOT NULL DEFAULT 1,
+                    sync_direction TEXT NOT NULL DEFAULT 'pull_only',
+                    sync_interval_hours INTEGER NOT NULL DEFAULT 6,
+                    sync_times TEXT NOT NULL DEFAULT '',
                     last_sync_at INTEGER NOT NULL DEFAULT 0,
                     last_status TEXT NOT NULL DEFAULT '',
                     records_imported INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS maitx_peers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    api_key TEXT NOT NULL DEFAULT '',
+                    sync_direction TEXT NOT NULL DEFAULT 'pull_only',
+                    sync_interval_hours INTEGER NOT NULL DEFAULT 6,
+                    sync_times TEXT NOT NULL DEFAULT '',
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    last_sync_at INTEGER NOT NULL DEFAULT 0,
+                    last_sync_count INTEGER NOT NULL DEFAULT 0,
+                    last_status TEXT NOT NULL DEFAULT '',
                     created_at INTEGER NOT NULL
                 );
                 """
@@ -191,6 +208,24 @@ class MAISPAuthStore:
                 con.execute("ALTER TABLE api_keys ADD COLUMN updated_by TEXT NOT NULL DEFAULT ''")
             if "updated_at" not in existing_cols:
                 con.execute("ALTER TABLE api_keys ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0")
+            # Safe schema migration for per-connection sync schedules on external_connectors
+            conn_cols = {r["name"] for r in con.execute("PRAGMA table_info(external_connectors)").fetchall()}
+            if "sync_direction" not in conn_cols:
+                con.execute("ALTER TABLE external_connectors ADD COLUMN sync_direction TEXT NOT NULL DEFAULT 'pull_only'")
+            if "sync_interval_hours" not in conn_cols:
+                con.execute("ALTER TABLE external_connectors ADD COLUMN sync_interval_hours INTEGER NOT NULL DEFAULT 6")
+            if "sync_times" not in conn_cols:
+                con.execute("ALTER TABLE external_connectors ADD COLUMN sync_times TEXT NOT NULL DEFAULT ''")
+            # Seed default MAITX Hub peer if maitx_peers table is empty
+            peer_cnt = int(con.execute("SELECT COUNT(*) FROM maitx_peers").fetchone()[0])
+            if peer_cnt == 0:
+                default_hub_url = os.environ.get("MAITX_UPSTREAM_URL") or os.environ.get("MAISP_UPSTREAM_URL", "https://jelsoar.com/api/v1/maitx/threats")
+                default_hrs = int(os.environ.get("MAITX_SYNC_INTERVAL_HOURS", "6") or 6)
+                con.execute(
+                    """INSERT INTO maitx_peers (name, url, api_key, sync_direction, sync_interval_hours, sync_times, enabled, created_at)
+                       VALUES (?, ?, '', 'pull_only', ?, '', 1, ?)""",
+                    ("MAITX Public Hub", default_hub_url, default_hrs, int(time.time())),
+                )
             for k, v in defaults.items():
                 con.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (k, str(v)))
             row = con.execute("SELECT COUNT(*) AS c FROM users").fetchone()
@@ -480,10 +515,130 @@ class MAISPAuthStore:
                 "issued_by": row["issued_by"],
             }
 
-    # --- Outbound External API Connectors (URLhaus, VirusTotal, OTX, CISA KEV, etc.) ---
+    # --- Per-Connection Sync Schedule Helpers ---
+    VALID_SYNC_DIRECTIONS = ("pull_only", "push_only", "bidirectional", "disabled")
+
+    @staticmethod
+    def _clean_sync_times(raw: Any) -> str:
+        valid_times = []
+        for part in str(raw or "").split(","):
+            p = part.strip()
+            if len(p) == 5 and p[2] == ":":
+                hh, mm = p.split(":", 1)
+                if hh.isdigit() and mm.isdigit() and 0 <= int(hh) <= 23 and 0 <= int(mm) <= 59:
+                    valid_times.append(f"{int(hh):02d}:{int(mm):02d}")
+        return ", ".join(sorted(set(valid_times)))
+
+    @classmethod
+    def _clean_sync_direction(cls, raw: Any, default: str = "pull_only") -> str:
+        val = str(raw or default).strip().lower()
+        return val if val in cls.VALID_SYNC_DIRECTIONS else default
+
+    @staticmethod
+    def _clean_sync_interval(raw: Any, default: int = 6) -> int:
+        try:
+            return max(0, min(168, int(raw)))
+        except Exception:
+            return default
+
+    # --- MAITX Hub & Peer Connections ---
+    def _peer_dict(self, row: sqlite3.Row, include_secret: bool = False) -> dict[str, Any]:
+        raw_key = row["api_key"] or ""
+        masked = (raw_key[:4] + "••••" + raw_key[-4:]) if len(raw_key) > 8 else ("••••" if raw_key else "")
+        out = {
+            "id": int(row["id"]),
+            "name": row["name"],
+            "url": row["url"],
+            "has_api_key": bool(raw_key),
+            "api_key_masked": masked,
+            "sync_direction": row["sync_direction"] or "pull_only",
+            "sync_interval_hours": int(row["sync_interval_hours"] if row["sync_interval_hours"] is not None else 6),
+            "sync_times": row["sync_times"] or "",
+            "enabled": bool(row["enabled"]),
+            "last_sync_at": int(row["last_sync_at"] or 0),
+            "last_sync_count": int(row["last_sync_count"] or 0),
+            "last_status": row["last_status"] or "",
+            "created_at": int(row["created_at"] or 0),
+        }
+        if include_secret:
+            out["api_key"] = raw_key
+        return out
+
+    def list_peers(self, include_secret: bool = False) -> list[dict[str, Any]]:
+        with self._conn() as con:
+            rows = con.execute("SELECT * FROM maitx_peers ORDER BY id ASC").fetchall()
+            return [self._peer_dict(r, include_secret=include_secret) for r in rows]
+
+    def get_peer(self, pid: int, include_secret: bool = False) -> dict[str, Any] | None:
+        with self._conn() as con:
+            row = con.execute("SELECT * FROM maitx_peers WHERE id = ?", (int(pid),)).fetchone()
+            return self._peer_dict(row, include_secret=include_secret) if row else None
+
+    def create_peer(self, payload: dict[str, Any]) -> dict[str, Any]:
+        name = str(payload.get("name") or "").strip()
+        url = str(payload.get("url") or "").strip()
+        api_key = str(payload.get("api_key") or "").strip()
+        if not name or not url:
+            return {"ok": False, "error": "Peer name and MAITX endpoint URL are required."}
+        sdir = self._clean_sync_direction(payload.get("sync_direction"), "pull_only")
+        s_hrs = self._clean_sync_interval(payload.get("sync_interval_hours", 6), 6)
+        s_times = self._clean_sync_times(payload.get("sync_times", ""))
+        now = int(time.time())
+        with self._conn() as con:
+            cur = con.execute(
+                """INSERT INTO maitx_peers (name, url, api_key, sync_direction, sync_interval_hours, sync_times, enabled, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
+                (name, url, api_key, sdir, s_hrs, s_times, now),
+            )
+            row = con.execute("SELECT * FROM maitx_peers WHERE id = ?", (int(cur.lastrowid),)).fetchone()
+            return {"ok": True, "peer": self._peer_dict(row)}
+
+    def update_peer(self, pid: int, patch: dict[str, Any]) -> dict[str, Any]:
+        with self._conn() as con:
+            row = con.execute("SELECT * FROM maitx_peers WHERE id = ?", (int(pid),)).fetchone()
+            if not row:
+                return {"ok": False, "error": "MAITX peer not found."}
+            name = str(patch.get("name", row["name"])).strip() or row["name"]
+            url = str(patch.get("url", row["url"])).strip() or row["url"]
+            api_key = str(patch.get("api_key")).strip() if patch.get("api_key") else row["api_key"]
+            sdir = self._clean_sync_direction(patch.get("sync_direction", row["sync_direction"]), row["sync_direction"])
+            s_hrs = self._clean_sync_interval(patch.get("sync_interval_hours", row["sync_interval_hours"]), int(row["sync_interval_hours"] or 6))
+            s_times = self._clean_sync_times(patch["sync_times"]) if "sync_times" in patch else (row["sync_times"] or "")
+            enabled = 1 if bool(patch.get("enabled", bool(row["enabled"]))) else 0
+            con.execute(
+                """UPDATE maitx_peers
+                   SET name=?, url=?, api_key=?, sync_direction=?, sync_interval_hours=?, sync_times=?, enabled=?
+                   WHERE id=?""",
+                (name, url, api_key, sdir, s_hrs, s_times, enabled, int(pid)),
+            )
+            updated = con.execute("SELECT * FROM maitx_peers WHERE id = ?", (int(pid),)).fetchone()
+            return {"ok": True, "peer": self._peer_dict(updated)}
+
+    def record_peer_sync(self, pid: int, status: str, imported: int, sync_ts: int | None = None) -> None:
+        with self._conn() as con:
+            if sync_ts is not None:
+                con.execute(
+                    "UPDATE maitx_peers SET last_sync_at=?, last_sync_count=?, last_status=? WHERE id=?",
+                    (int(sync_ts), int(imported), status[:240], int(pid)),
+                )
+            else:
+                con.execute(
+                    "UPDATE maitx_peers SET last_status=? WHERE id=?",
+                    (status[:240], int(pid)),
+                )
+
+    def delete_peer(self, pid: int) -> dict[str, Any]:
+        with self._conn() as con:
+            cur = con.execute("DELETE FROM maitx_peers WHERE id = ?", (int(pid),))
+            if cur.rowcount == 0:
+                return {"ok": False, "error": "MAITX peer not found."}
+        return {"ok": True}
+
+    # --- External Threat Intel Connectors (URLhaus, VirusTotal, OTX, CISA KEV, etc.) ---
     def _connector_dict(self, row: sqlite3.Row, include_secret: bool = False) -> dict[str, Any]:
         raw_key = row["api_key"] or ""
         masked = (raw_key[:4] + "••••" + raw_key[-4:]) if len(raw_key) > 8 else ("••••" if raw_key else "")
+        keys = row.keys()
         out = {
             "id": int(row["id"]),
             "name": row["name"],
@@ -494,6 +649,9 @@ class MAISPAuthStore:
             "has_api_key": bool(raw_key),
             "api_key_masked": masked,
             "enabled": bool(row["enabled"]),
+            "sync_direction": (row["sync_direction"] if "sync_direction" in keys and row["sync_direction"] else "pull_only"),
+            "sync_interval_hours": int(row["sync_interval_hours"]) if "sync_interval_hours" in keys and row["sync_interval_hours"] is not None else 6,
+            "sync_times": (row["sync_times"] if "sync_times" in keys and row["sync_times"] else ""),
             "last_sync_at": int(row["last_sync_at"] or 0),
             "last_status": row["last_status"] or "",
             "records_imported": int(row["records_imported"] or 0),
@@ -503,10 +661,10 @@ class MAISPAuthStore:
             out["api_key"] = raw_key
         return out
 
-    def list_connectors(self) -> list[dict[str, Any]]:
+    def list_connectors(self, include_secret: bool = False) -> list[dict[str, Any]]:
         with self._conn() as con:
             rows = con.execute("SELECT * FROM external_connectors ORDER BY id DESC").fetchall()
-            return [self._connector_dict(r) for r in rows]
+            return [self._connector_dict(r, include_secret=include_secret) for r in rows]
 
     def get_connector(self, cid: int, include_secret: bool = False) -> dict[str, Any] | None:
         with self._conn() as con:
@@ -520,6 +678,9 @@ class MAISPAuthStore:
         auth_type = str(payload.get("auth_type") or "none").strip().lower()
         auth_header = str(payload.get("auth_header_name") or "X-API-Key").strip()
         api_key = str(payload.get("api_key") or "").strip()
+        sdir = self._clean_sync_direction(payload.get("sync_direction"), "pull_only")
+        s_hrs = self._clean_sync_interval(payload.get("sync_interval_hours", 6), 6)
+        s_times = self._clean_sync_times(payload.get("sync_times", ""))
         if not name or not base_url:
             return {"ok": False, "error": "Connector name and endpoint URL are required."}
         if auth_type not in ("none", "header", "bearer", "query_param"):
@@ -528,9 +689,9 @@ class MAISPAuthStore:
         with self._conn() as con:
             cur = con.execute(
                 """INSERT INTO external_connectors
-                   (name, provider, base_url, auth_type, auth_header_name, api_key, enabled, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, 1, ?)""",
-                (name, provider, base_url, auth_type, auth_header, api_key, now),
+                   (name, provider, base_url, auth_type, auth_header_name, api_key, enabled, sync_direction, sync_interval_hours, sync_times, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)""",
+                (name, provider, base_url, auth_type, auth_header, api_key, sdir, s_hrs, s_times, now),
             )
             row = con.execute("SELECT * FROM external_connectors WHERE id = ?", (int(cur.lastrowid),)).fetchone()
             return {"ok": True, "connector": self._connector_dict(row)}
@@ -546,11 +707,17 @@ class MAISPAuthStore:
             auth_header = str(patch.get("auth_header_name", row["auth_header_name"])).strip()
             api_key = str(patch.get("api_key")).strip() if patch.get("api_key") else row["api_key"]
             enabled = 1 if bool(patch.get("enabled", bool(row["enabled"]))) else 0
+            cur_dir = row["sync_direction"] if "sync_direction" in row.keys() and row["sync_direction"] else "pull_only"
+            cur_hrs = int(row["sync_interval_hours"]) if "sync_interval_hours" in row.keys() and row["sync_interval_hours"] is not None else 6
+            cur_times = row["sync_times"] if "sync_times" in row.keys() and row["sync_times"] else ""
+            sdir = self._clean_sync_direction(patch.get("sync_direction", cur_dir), cur_dir)
+            s_hrs = self._clean_sync_interval(patch.get("sync_interval_hours", cur_hrs), cur_hrs)
+            s_times = self._clean_sync_times(patch["sync_times"]) if "sync_times" in patch else cur_times
             con.execute(
                 """UPDATE external_connectors
-                   SET name=?, base_url=?, auth_type=?, auth_header_name=?, api_key=?, enabled=?
+                   SET name=?, base_url=?, auth_type=?, auth_header_name=?, api_key=?, enabled=?, sync_direction=?, sync_interval_hours=?, sync_times=?
                    WHERE id=?""",
-                (name, base_url, auth_type, auth_header, api_key, enabled, int(cid)),
+                (name, base_url, auth_type, auth_header, api_key, enabled, sdir, s_hrs, s_times, int(cid)),
             )
             updated = con.execute("SELECT * FROM external_connectors WHERE id = ?", (int(cid),)).fetchone()
             return {"ok": True, "connector": self._connector_dict(updated)}
