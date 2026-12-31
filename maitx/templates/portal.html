@@ -1344,6 +1344,8 @@
 
     async function revokePublicApiKey(kid) {
       await fetch(`/api/v1/maitx/account/keys/${kid}`, { method: 'DELETE' });
+      document.getElementById('pubKeyReveal').style.display = 'none';
+      document.getElementById('pubKeyMsg').textContent = 'API key revoked and removed.';
       await loadPublicUserKeys();
     }
 

@@ -3,7 +3,7 @@
 Enables public users on jelsoar.com/maisp to:
   - Browse, search, and manually export threats with zero login friction
   - Register/Sign in via Email+Password, Google, GitHub, or Microsoft OAuth 2.0
-  - Issue and revoke named MAISP API keys (up to 5 active keys per account) for automated SIEM/API use
+  - Issue and revoke a personal MAITX API key (1 active Read + Sightings key per account) for automated SIEM/API use
   - Provision a cryptographically separate, dedicated MAISP API key directly from a jelSOAR instance
     (never reusing jelSOAR license keys, vault keys, or session secrets)
 """
@@ -309,7 +309,10 @@ class MAISPAccountEngine:
     # --- Self-Service User API Keys ---
     def list_user_keys(self, account_id: int) -> list[dict[str, Any]]:
         with self._conn() as c:
-            rows = c.execute("SELECT * FROM maisp_user_api_keys WHERE account_id = ? ORDER BY id DESC", (int(account_id),)).fetchall()
+            rows = c.execute(
+                "SELECT * FROM maisp_user_api_keys WHERE account_id = ? AND revoked = 0 ORDER BY id DESC",
+                (int(account_id),),
+            ).fetchall()
             return [
                 {
                     "id": int(r["id"]),
@@ -351,7 +354,7 @@ class MAISPAccountEngine:
 
     def revoke_user_key(self, account_id: int, key_id: int) -> dict[str, Any]:
         with self._conn() as c:
-            cur = c.execute("UPDATE maisp_user_api_keys SET revoked = 1 WHERE id = ? AND account_id = ?", (int(key_id), int(account_id)))
+            cur = c.execute("DELETE FROM maisp_user_api_keys WHERE id = ? AND account_id = ?", (int(key_id), int(account_id)))
             c.commit()
             if cur.rowcount == 0:
                 return {"ok": False, "error": "API key not found."}
