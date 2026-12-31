@@ -452,7 +452,7 @@
             <div class="flat-head">
               <div>
                 <h2>My MAITX API Key</h2>
-                <p id="publicAcctTierLine">Generate 1 active API key for automated lookups, submissions, and SIEM/SOAR pipelines (revoke to rotate).</p>
+                <p id="publicAcctTierLine">Generate 1 active API key for automated reads, single-incident lookups, exports, and sighting confirmations (revoke to rotate). Need bulk lookups, multiple scoped keys, or private threat publishing? Deploy a free <a href="https://github.com/jwillbee/MAITX" target="_blank" style="color:var(--accent);">self-hosted MAITX node</a>.</p>
               </div>
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px;">
@@ -514,7 +514,7 @@
             <div class="flat-head">
               <div>
                 <h2>API Documentation (<code>maitx/1.0</code>)</h2>
-                <p>Authenticate write requests (and private reads) with <code>X-API-Key: &lt;YOUR_API_KEY&gt;</code> or <code>Authorization: Bearer &lt;YOUR_API_KEY&gt;</code>.</p>
+                <p>Authenticate requests with <code>X-API-Key: &lt;YOUR_API_KEY&gt;</code> or <code>Authorization: Bearer &lt;YOUR_API_KEY&gt;</code>. <strong>Public Hub keys</strong> provide Read + Sightings; <strong>Self-Hosted MAITX Nodes</strong> (<a href="https://github.com/jwillbee/MAITX" target="_blank" style="color:var(--accent);">github.com/jwillbee/MAITX</a>) unlock 10k bulk lookups, Read/Write publishing, external connectors, per-connection delta sync, and air-gapped <code>.kpkg</code> workflows.</p>
               </div>
             </div>
 
@@ -522,20 +522,20 @@
             <div style="overflow-x:auto; margin-bottom:18px;">
               <table class="data-tbl">
                 <thead>
-                  <tr><th>Method</th><th>Endpoint</th><th>Purpose</th><th>Auth</th></tr>
+                  <tr><th>Method</th><th>Endpoint</th><th>Purpose</th><th>Permission</th><th>Availability</th></tr>
                 </thead>
                 <tbody>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats</code></td><td>List/search threats (<code>?q=</code>, <code>?category=</code>, <code>?severity=</code>, <code>?since=</code>, <code>?until=</code>)</td><td>Read</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats</code></td><td>Submit a threat (auto-scrubs PII and correlates overlapping IOCs)</td><td>Read/Write</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check</code></td><td>Single-incident lookup of IPs, domains, hashes, or AI prompt signatures</td><td>Read</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check/bulk</code></td><td>Local-node bulk exact lookup (up to 10,000 IOCs/call, JSON or newline text)</td><td>Read (Local)</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/scrub-preview</code></td><td>Preview deterministic PII/RFC1918 redaction before submitting</td><td>None</td></tr>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats/{id}/related</code></td><td>Fetch correlated threats sharing indicators or MITRE ATT&amp;CK/ATLAS IDs</td><td>Read</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/indicators</code></td><td>Append newly discovered indicators to an existing threat</td><td>Read/Write</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/sighting</code></td><td>Confirm sighting (+1 corroboration toward verification quorum)</td><td>Read/Write</td></tr>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/exports/{format}</code></td><td>Export as <code>stix2</code>, <code>csv</code>, <code>sigma</code>, <code>edl</code>, <code>sentinel-kql</code>, or <code>kpkg</code> (<code>?since=</code>, <code>?until=</code>)</td><td>Read</td></tr>
-                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/imports/kpkg</code></td><td>Import SHA-256 verified offline <code>.kpkg</code> bundle on air-gapped nodes</td><td>Read/Write</td></tr>
-                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/taxii2/</code></td><td>TAXII 2.1 discovery (root: <code>/api/v1/maitx/taxii2/root/</code>, collection: <code>maitx-verified-all</code>)</td><td>Read</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats</code></td><td>List/search threats (<code>?q=</code>, <code>?category=</code>, <code>?severity=</code>, <code>?since=</code>, <code>?until=</code>)</td><td>Read</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check</code></td><td>Single-incident lookup (up to 50 IOCs or AI prompt signatures)</td><td>Read</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/threats/{id}/related</code></td><td>Fetch correlated threats sharing hard IOCs or MITRE ATT&amp;CK/ATLAS IDs</td><td>Read</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/exports/{format}</code></td><td>Export as <code>stix2</code>, <code>csv</code>, <code>sigma</code>, <code>edl</code>, <code>sentinel-kql</code>, or <code>kpkg</code> (<code>?since=</code>, <code>?until=</code>)</td><td>Read</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>GET</code></td><td><code>/api/v1/maitx/taxii2/</code></td><td>TAXII 2.1 discovery (root: <code>/api/v1/maitx/taxii2/root/</code>, collection: <code>maitx-verified-all</code>)</td><td>Read</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/sighting</code></td><td>Confirm sighting (+1 corroboration toward verification quorum)</td><td>Read + Sighting</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/scrub-preview</code></td><td>Preview deterministic PII/RFC1918 redaction before submitting</td><td>None</td><td>Public Hub &amp; Local Node</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats</code></td><td>Submit a new threat (auto-scrubs PII and correlates overlapping IOCs)</td><td>Read/Write</td><td>Local Node / Verified Org</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/check/bulk</code></td><td>High-throughput bulk exact lookup (up to 10,000 IOCs/call, JSON or newline text)</td><td>Read</td><td>Local MAITX Node Only</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/threats/{id}/indicators</code></td><td>Append newly discovered indicators to an existing threat</td><td>Read/Write</td><td>Local MAITX Node Only</td></tr>
+                  <tr><td><code>POST</code></td><td><code>/api/v1/maitx/imports/kpkg</code></td><td>Import SHA-256 verified offline <code>.kpkg</code> bundle on air-gapped nodes</td><td>Read/Write</td><td>Local MAITX Node Only</td></tr>
                 </tbody>
               </table>
             </div>
