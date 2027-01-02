@@ -26,6 +26,7 @@ from maitx.hub import MAISP_HUB_DB
 
 HUB_SESSION_COOKIE = "maisp_hub_session"
 HUB_SESSION_TTL = 14 * 86400
+HUB_SESSION_IDLE_TIMEOUT = max(60, int(os.environ.get("MAITX_HUB_IDLE_TIMEOUT_SEC", "1800")))
 MAX_ACTIVE_KEYS_PER_USER = 1
 
 FREE_EMAIL_DOMAINS = {
@@ -142,6 +143,13 @@ class MAISPAccountEngine:
                     last_used_at INTEGER NOT NULL DEFAULT 0,
                     revoked INTEGER NOT NULL DEFAULT 0
                 );
+                CREATE TABLE IF NOT EXISTS maisp_hub_sessions (
+                    sid TEXT PRIMARY KEY,
+                    account_id INTEGER NOT NULL,
+                    last_activity_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_hub_sess_exp ON maisp_hub_sessions(expires_at);
                 """
             )
             c.commit()
@@ -281,12 +289,40 @@ class MAISPAccountEngine:
         except Exception as exc:
             return {"ok": False, "error": f"OAuth error: {exc}"}
 
-    # --- Signed Session Tokens ---
+    # --- Signed Session Tokens (with server-side idle timeout + revocation) ---
     def issue_session_token(self, acct: dict[str, Any]) -> str:
-        payload = {"aid": acct["id"], "email": acct["email"], "exp": int(time.time()) + HUB_SESSION_TTL}
+        now = int(time.time())
+        sid = secrets.token_hex(16)
+        exp = now + HUB_SESSION_TTL
+        with self._conn() as c:
+            c.execute("DELETE FROM maisp_hub_sessions WHERE expires_at < ? OR last_activity_at < ?", (now, now - HUB_SESSION_IDLE_TIMEOUT))
+            c.execute(
+                "INSERT INTO maisp_hub_sessions (sid, account_id, last_activity_at, expires_at) VALUES (?, ?, ?, ?)",
+                (sid, int(acct["id"]), now, exp),
+            )
+            c.commit()
+        payload = {"aid": acct["id"], "email": acct["email"], "sid": sid, "iat": now, "exp": exp}
         raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
         sig = hmac.new(_signing_secret(), raw.encode("ascii"), hashlib.sha256).hexdigest()
         return f"{raw}.{sig}"
+
+    def revoke_session_token(self, token: str) -> None:
+        if not token or "." not in token:
+            return
+        try:
+            raw, sig = token.rsplit(".", 1)
+            expected = hmac.new(_signing_secret(), raw.encode("ascii"), hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig, expected):
+                return
+            padded = raw + "=" * ((4 - len(raw) % 4) % 4)
+            data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            sid = str(data.get("sid") or "").strip()
+            if sid:
+                with self._conn() as c:
+                    c.execute("DELETE FROM maisp_hub_sessions WHERE sid = ?", (sid,))
+                    c.commit()
+        except Exception:
+            pass
 
     def verify_session_token(self, token: str) -> dict[str, Any] | None:
         if not token or "." not in token:
@@ -298,9 +334,30 @@ class MAISPAccountEngine:
                 return None
             padded = raw + "=" * ((4 - len(raw) % 4) % 4)
             data = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-            if int(data.get("exp", 0)) < int(time.time()):
+            now = int(time.time())
+            if int(data.get("exp", 0)) < now:
                 return None
+            sid = str(data.get("sid") or "").strip()
             with self._conn() as c:
+                if sid:
+                    srow = c.execute(
+                        "SELECT account_id, last_activity_at, expires_at FROM maisp_hub_sessions WHERE sid = ?",
+                        (sid,),
+                    ).fetchone()
+                    if not srow:
+                        return None
+                    if int(srow["expires_at"]) < now or (now - int(srow["last_activity_at"])) > HUB_SESSION_IDLE_TIMEOUT:
+                        c.execute("DELETE FROM maisp_hub_sessions WHERE sid = ?", (sid,))
+                        c.commit()
+                        return None
+                    if (now - int(srow["last_activity_at"])) >= 60:
+                        c.execute("UPDATE maisp_hub_sessions SET last_activity_at = ? WHERE sid = ?", (now, sid))
+                        c.commit()
+                else:
+                    # Legacy stateless cookie issued before idle-timeout rollout: enforce idle window from issuance
+                    issued = int(data.get("iat") or (int(data.get("exp", 0)) - HUB_SESSION_TTL))
+                    if (now - issued) > HUB_SESSION_IDLE_TIMEOUT:
+                        return None
                 row = c.execute("SELECT * FROM maisp_accounts WHERE id = ? AND active = 1", (int(data["aid"]),)).fetchone()
                 return self._acct_dict(row) if row else None
         except Exception:

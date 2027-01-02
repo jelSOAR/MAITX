@@ -1340,10 +1340,11 @@
           document.getElementById('oauthMsBtn').style.display = provs.includes('microsoft') ? 'inline-flex' : 'none';
         }
         HUB_ACCOUNT = d.authenticated ? d.account : null;
+        const idleSec = Number(d.idle_timeout_sec) || 1800;
         const rui = document.getElementById('railUserInfo');
         if (HUB_ACCOUNT) {
           rui.style.display = 'block';
-          rui.innerHTML = `<strong>${esc(HUB_ACCOUNT.display_name || HUB_ACCOUNT.email)}</strong>${esc(HUB_ACCOUNT.email)} Â· ${esc(HUB_ACCOUNT.trust_tier)}`;
+          rui.innerHTML = `<strong>${esc(HUB_ACCOUNT.display_name || HUB_ACCOUNT.email)}</strong>${esc(HUB_ACCOUNT.email)} · ${esc(HUB_ACCOUNT.trust_tier)}`;
           document.getElementById('publicAuthBtn').style.display = 'none';
           document.getElementById('logoutBtn').style.display = 'flex';
           document.getElementById('publicApiKeyGate').style.display = 'none';
@@ -1351,7 +1352,9 @@
           document.getElementById('publicAcctTierLine').textContent =
             `Signed in as ${HUB_ACCOUNT.email} (tier: ${HUB_ACCOUNT.trust_tier}). 1 active Read + Sightings API key per account (revoke to rotate).`;
           loadPublicUserKeys();
+          startHubIdleMonitor(idleSec);
         } else {
+          stopHubIdleMonitor();
           rui.style.display = 'none';
           document.getElementById('publicAuthBtn').style.display = 'flex';
           document.getElementById('logoutBtn').style.display = 'none';
@@ -1359,6 +1362,82 @@
           document.getElementById('publicMyKeysBox').style.display = 'none';
         }
       } catch (_) {}
+    }
+
+    // Public Hub Inactivity Auto-Logout (matches server-side HUB_SESSION_IDLE_TIMEOUT)
+    let _hubIdleTimer = null;
+    let _hubWarnTimer = null;
+    let _hubLastActivity = Date.now();
+    let _hubLastPing = Date.now();
+    let _hubIdleSec = 1800;
+    let _hubIdleBound = false;
+
+    function _showIdleToast(msg, isError) {
+      let el = document.getElementById('hubIdleToast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'hubIdleToast';
+        el.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:9999;max-width:380px;padding:12px 16px;border-radius:8px;font-size:0.82rem;line-height:1.45;box-shadow:0 8px 28px rgba(0,0,0,0.45);border:1px solid var(--border);background:var(--surface);color:var(--text);';
+        document.body.appendChild(el);
+      }
+      el.style.borderColor = isError ? 'rgba(239,68,68,0.5)' : 'rgba(245,158,11,0.5)';
+      el.textContent = msg;
+      el.style.display = 'block';
+    }
+
+    function _hideIdleToast() {
+      const el = document.getElementById('hubIdleToast');
+      if (el) el.style.display = 'none';
+    }
+
+    function _resetHubIdleTimers() {
+      if (!HUB_ACCOUNT) return;
+      const now = Date.now();
+      _hubLastActivity = now;
+      _hideIdleToast();
+      // Keep server-side session alive while user is actively interacting (at most once per 5 min)
+      if (now - _hubLastPing > 300000) {
+        _hubLastPing = now;
+        fetch('/api/v1/maitx/account/me', { cache: 'no-store' }).catch(() => {});
+      }
+      clearTimeout(_hubWarnTimer);
+      clearTimeout(_hubIdleTimer);
+      const totalMs = Math.max(60000, _hubIdleSec * 1000);
+      const warnMs = Math.max(10000, totalMs - 120000);
+      _hubWarnTimer = setTimeout(() => {
+        if (HUB_ACCOUNT) _showIdleToast('Session expiring in 2 minutes due to inactivity. Move or click to stay signed in.', false);
+      }, warnMs);
+      _hubIdleTimer = setTimeout(async () => {
+        if (!HUB_ACCOUNT) return;
+        try { await fetch('/api/v1/maitx/account/logout', { method: 'POST' }); } catch (_) {}
+        HUB_ACCOUNT = null;
+        stopHubIdleMonitor();
+        await initPublicHubAccount();
+        _showIdleToast('You were signed out due to inactivity.', true);
+      }, totalMs);
+    }
+
+    function startHubIdleMonitor(timeoutSec) {
+      _hubIdleSec = Math.max(60, Number(timeoutSec) || 1800);
+      if (!_hubIdleBound) {
+        _hubIdleBound = true;
+        let lastEvt = 0;
+        const onAct = () => {
+          const n = Date.now();
+          if (n - lastEvt < 2000) return;
+          lastEvt = n;
+          if (HUB_ACCOUNT) _resetHubIdleTimers();
+        };
+        ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart'].forEach(ev =>
+          window.addEventListener(ev, onAct, { passive: true })
+        );
+      }
+      _resetHubIdleTimers();
+    }
+
+    function stopHubIdleMonitor() {
+      clearTimeout(_hubWarnTimer);
+      clearTimeout(_hubIdleTimer);
     }
 
     async function submitHubAuth() {
