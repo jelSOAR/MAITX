@@ -50,6 +50,7 @@ from maitx.v1 import (
     corroborate_threat_v1,
     export_csv,
     export_edl,
+    export_rss,
     export_sentinel_kql,
     export_sigma_yaml,
     export_stix2_bundle,
@@ -1229,6 +1230,17 @@ async def ep_export_edl(request: Request):
     )
 
 
+async def ep_export_rss(request: Request):
+    denied = _check_feed_read_access(request)
+    if denied:
+        return denied
+    base_url = str(request.base_url).rstrip("/")
+    cat = request.query_params.get("category") or ""
+    sev = request.query_params.get("severity") or ""
+    xml = export_rss(_get_hub(), base_url=base_url, category=cat, severity=sev)
+    return Response(xml, media_type="application/rss+xml; charset=utf-8", headers={"Cache-Control": "public, max-age=300"})
+
+
 async def ep_export_csv(request: Request):
     denied = _check_feed_read_access(request)
     if denied:
@@ -1432,6 +1444,7 @@ _base_routes = [
     Route("/api/v1/maisp/scrub-preview", endpoint=ep_scrub_preview, methods=["POST"]),
     Route("/api/v1/maisp/exports/stix2", endpoint=ep_export_stix2, methods=["GET"]),
     Route("/api/v1/maisp/exports/edl", endpoint=ep_export_edl, methods=["GET"]),
+    Route("/api/v1/maisp/feed.xml", endpoint=ep_export_rss, methods=["GET"]),
     Route("/api/v1/maisp/exports/csv", endpoint=ep_export_csv, methods=["GET"]),
     Route("/api/v1/maisp/exports/sigma", endpoint=ep_export_sigma, methods=["GET"]),
     Route("/api/v1/maisp/exports/sentinel-kql", endpoint=ep_export_kql, methods=["GET"]),

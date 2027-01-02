@@ -951,9 +951,9 @@
 
   <!-- Export Modal -->
   <div id="exportModal" class="modal-backdrop" onclick="if(event.target===this) closeModal('exportModal')">
-    <div class="modal" style="width:min(460px, 100%);">
+    <div class="modal" style="width:min(560px, 100%);">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-        <h2 style="margin:0; font-size:1.05rem;">Export Threats</h2>
+        <h2 style="margin:0; font-size:1.05rem;">Export &amp; Live SIEM / Firewall Feeds</h2>
         <button type="button" class="btn btn-sm" onclick="closeModal('exportModal')">Close</button>
       </div>
       <label class="field-lbl">Format</label>
@@ -961,8 +961,9 @@
         <option value="stix2">STIX 2.1 Bundle (.json)</option>
         <option value="csv">Flat CSV Lookup (.csv)</option>
         <option value="sigma">Sigma Detection Rules (.yml)</option>
-        <option value="edl">Firewall External Dynamic List â€” EDL (.txt)</option>
+        <option value="edl">Firewall External Dynamic List — EDL (.txt)</option>
         <option value="kql">Microsoft Sentinel KQL Query (.kql)</option>
+        <option value="rss">RSS 2.0 Threat Alert Feed (.xml)</option>
         <option value="json">MAITX Plain-English JSON (maitx/1.0)</option>
         <option value="kpkg" id="expOptKpkg" style="display:none;">Offline jelSI Knowledge Pack (.kpkg)</option>
       </select>
@@ -978,9 +979,24 @@
         <div><label class="field-lbl">Start Date</label><input id="expStart" class="field" type="date"></div>
         <div><label class="field-lbl">End Date</label><input id="expEnd" class="field" type="date"></div>
       </div>
-      <div style="margin-top:16px; display:flex; gap:10px; align-items:center;">
+      <div style="margin-top:14px; display:flex; gap:10px; align-items:center;">
         <button type="button" class="btn btn-primary" onclick="runExport()">Download Export</button>
         <span id="expMsg" style="font-size:0.79rem; color:var(--muted);"></span>
+      </div>
+
+      <div style="margin-top:18px; padding-top:14px; border-top:1px solid var(--border);">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+          <div class="section-lbl" style="margin:0;">Copy-Paste SIEM &amp; Firewall Setup</div>
+          <button type="button" class="btn btn-sm" onclick="copyCodeBox('siemSnippetBox')">Copy</button>
+        </div>
+        <select id="siemSnippetTarget" class="field" onchange="renderSiemSnippet()" style="margin-bottom:8px;">
+          <option value="panos">Palo Alto PAN-OS — External Dynamic List (EDL)</option>
+          <option value="fortigate">FortiGate — External IP/Domain Threat Feed</option>
+          <option value="sentinel">Microsoft Sentinel — TAXII 2.1 Connector</option>
+          <option value="splunk">Splunk — Live CSV Lookup / Threat Intelligence</option>
+          <option value="rss">Slack / Teams / RSS Reader — Live Alert Feed</option>
+        </select>
+        <div class="code-box" id="siemSnippetBox" style="font-size:0.74rem; max-height:160px;"></div>
       </div>
     </div>
   </div>
@@ -1933,13 +1949,29 @@
       const endpoints = {
         stix2: '/api/v1/maitx/exports/stix2', csv: '/api/v1/maitx/exports/csv',
         sigma: '/api/v1/maitx/exports/sigma', edl: '/api/v1/maitx/exports/edl',
-        kql: '/api/v1/maitx/exports/sentinel-kql', json: '/api/v1/maitx/threats',
-        kpkg: '/api/v1/maitx/exports/kpkg',
+        kql: '/api/v1/maitx/exports/sentinel-kql', rss: '/api/v1/maitx/feed.xml',
+        json: '/api/v1/maitx/threats', kpkg: '/api/v1/maitx/exports/kpkg',
       };
       const qs = params.toString();
       window.open((endpoints[fmt] || endpoints.stix2) + (qs ? '?' + qs : ''), '_blank');
       closeModal('exportModal');
     }
+
+    function renderSiemSnippet() {
+      const box = document.getElementById('siemSnippetBox');
+      const sel = document.getElementById('siemSnippetTarget');
+      if (!box || !sel) return;
+      const base = window.location.origin;
+      const map = {
+        panos: `# Palo Alto PAN-OS -> Objects -> External Dynamic Lists -> Add\nName: MAITX-Active-IPs\nType: IP List\nSource: ${base}/api/v1/maitx/exports/edl?type=ip\nCheck for Updates: Hourly\n# Domain EDL: ${base}/api/v1/maitx/exports/edl?type=domain`,
+        fortigate: `# FortiOS CLI -> External Connector (Threat Feed)\nconfig system external-resource\n  edit "MAITX-Active-IPs"\n    set type address\n    set resource "${base}/api/v1/maitx/exports/edl?type=ip"\n    set refresh-rate 60\n  next\nend`,
+        sentinel: `# Microsoft Sentinel -> Data Connectors -> Threat Intelligence - TAXII\nAPI Root URL: ${base}/api/v1/maitx/taxii2/root/\nCollection ID: maitx-verified-all\nPolling Frequency: Once an hour`,
+        splunk: `# Splunk -> Pull verified MAITX CSV lookup via cron/modular input\ncurl -sS "${base}/api/v1/maitx/exports/csv" -o $SPLUNK_HOME/etc/apps/search/lookups/maitx_iocs.csv\n# SPL Hunt:\n| inputlookup maitx_iocs.csv | join type=inner ioc_value [search index=firewall | rename dest_ip as ioc_value]`,
+        rss: `# Subscribe in Slack (/feed subscribe), Teams RSS Connector, or any RSS reader:\nAll Verified Threats: ${base}/api/v1/maitx/feed.xml\nCritical Only:        ${base}/api/v1/maitx/feed.xml?severity=critical\nAI Attacks Only:      ${base}/api/v1/maitx/feed.xml?category=ai_attack`,
+      };
+      box.textContent = map[sel.value] || map.panos;
+    }
+    setTimeout(renderSiemSnippet, 0);
 
     /* Share Threat */
     function buildSubmitPayload() {

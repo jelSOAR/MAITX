@@ -686,3 +686,62 @@ def export_sentinel_kql(base_url: str) -> str:
         "| join kind=inner (MAITX_Feed | where ioc_type in (\"ip\", \"domain\", \"url\")) on $left.DestinationIP == $right.ioc_value\n"
         "| project TimeGenerated, DeviceVendor, SourceIP, DestinationIP, maitx_id, category, severity, mitre_attack, mitre_atlas, title\n"
     )
+
+
+def export_rss(
+    hub: MAISPHubEngine,
+    *,
+    base_url: str = "https://jelsoar.com",
+    category: str = "",
+    severity: str = "",
+    limit: int = 50,
+) -> str:
+    """Generate a standards-compliant RSS 2.0 XML feed of verified MAITX threats."""
+    from email.utils import formatdate
+    from xml.sax.saxutils import escape as xml_escape
+
+    feed = hub.get_verified_feed()
+    records = list(feed.get("records") or [])
+    cat_f = (category or "").strip().lower()
+    sev_f = (severity or "").strip().lower()
+    if cat_f and cat_f != "all":
+        records = [r for r in records if str(r.get("threat_class") or "").lower() == cat_f]
+    if sev_f and sev_f != "all":
+        records = [r for r in records if str(r.get("severity") or "").lower() == sev_f]
+    records = records[: max(1, min(200, int(limit)))]
+
+    portal_link = f"{base_url.rstrip('/')}/maitx"
+    feed_self = f"{base_url.rstrip('/')}/api/v1/maitx/feed.xml"
+    items_xml: List[str] = []
+    for raw in records:
+        r = format_maisp_v1_record(raw)
+        pub_ts = int(raw.get("updated_at") or raw.get("created_at") or 0)
+        pub_rfc822 = formatdate(pub_ts, usegmt=True) if pub_ts > 0 else formatdate(usegmt=True)
+        mitre_tags = ", ".join((r["mitre"]["attack"] or []) + (r["mitre"]["atlas"] or []))
+        desc = f"[{r['severity'].upper()} | {r['category']}] {r['what_happened']}"
+        if mitre_tags:
+            desc += f" | MITRE: {mitre_tags}"
+        desc += f" | Indicators: {len(r['indicators'])} | Sightings: {r['sightings']}"
+        items_xml.append(
+            "    <item>\n"
+            f"      <title>{xml_escape(r['id'] + ': ' + r['title'])}</title>\n"
+            f"      <link>{xml_escape(portal_link)}#{xml_escape(r['id'])}</link>\n"
+            f"      <guid isPermaLink=\"false\">{xml_escape(r['id'])}</guid>\n"
+            f"      <category>{xml_escape(r['category'])}</category>\n"
+            f"      <pubDate>{xml_escape(pub_rfc822)}</pubDate>\n"
+            f"      <description>{xml_escape(desc)}</description>\n"
+            "    </item>"
+        )
+    return (
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n"
+        "  <channel>\n"
+        "    <title>MAITX Verified Malware &amp; AI Threat Feed</title>\n"
+        f"    <link>{xml_escape(portal_link)}</link>\n"
+        f"    <atom:link href=\"{xml_escape(feed_self)}\" rel=\"self\" type=\"application/rss+xml\"/>\n"
+        "    <description>Verified Malware, MITRE ATLAS AI Attacks, and AI-Driven Threat Intelligence from MAITX.</description>\n"
+        "    <language>en-us</language>\n"
+        + ("\n".join(items_xml) + "\n" if items_xml else "")
+        + "  </channel>\n"
+        "</rss>\n"
+    )
