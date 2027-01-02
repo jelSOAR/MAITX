@@ -247,43 +247,51 @@
     }
     .pager-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-    /* MITRE ATT&CK / ATLAS Kill-Chain Stage Graph */
+    /* MITRE ATT&CK / ATLAS Kill-Chain Stage Graph (Zero-Scroll Compact Timeline) */
     .kc-wrap {
       border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
-      padding: 12px 14px; margin: 12px 0 16px;
+      padding: 12px 14px; margin: 14px 0 0;
     }
     .kc-head {
       display: flex; justify-content: space-between; align-items: center; gap: 8px;
-      margin-bottom: 10px; font-size: 0.72rem; font-family: var(--mono); color: var(--muted);
+      margin-bottom: 8px; font-size: 0.72rem; font-family: var(--mono); color: var(--muted);
     }
-    .kc-track {
-      display: flex; align-items: stretch; gap: 4px; overflow-x: auto; padding-bottom: 4px;
+    .kc-bar {
+      display: flex; gap: 3px; width: 100%; margin-bottom: 12px;
     }
-    .kc-stage {
-      flex: 1 0 92px; border: 1px solid var(--border); border-radius: 4px;
-      padding: 7px 8px; background: var(--bg); opacity: 0.42; transition: opacity 0.15s;
-      display: flex; flex-direction: column; gap: 4px; min-width: 92px;
+    .kc-seg {
+      flex: 1; height: 6px; border-radius: 2px; background: rgba(255, 255, 255, 0.08);
+      transition: background 0.15s;
     }
-    .kc-stage.active {
-      opacity: 1; border-color: rgba(16, 185, 129, 0.55); background: rgba(16, 185, 129, 0.08);
-      box-shadow: inset 0 2px 0 var(--accent);
+    .kc-seg.active { background: var(--accent); box-shadow: 0 0 6px rgba(16, 185, 129, 0.45); }
+    .kc-seg.active.atlas { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.45); }
+    .kc-timeline {
+      display: flex; flex-direction: column; gap: 8px; position: relative;
+      padding-left: 14px; border-left: 2px solid var(--border); margin-left: 5px;
     }
-    .kc-stage.active.atlas {
-      border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.08);
-      box-shadow: inset 0 2px 0 #f59e0b;
+    .kc-step { position: relative; display: flex; flex-direction: column; gap: 4px; }
+    .kc-step::before {
+      content: ""; position: absolute; left: -20px; top: 4px;
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--accent); border: 2px solid var(--bg);
     }
-    .kc-stage-lbl {
-      font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--muted); line-height: 1.2;
+    .kc-step.atlas::before { background: #f59e0b; }
+    .kc-step-head {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text);
     }
-    .kc-stage.active .kc-stage-lbl { color: var(--text); }
+    .kc-step-num {
+      font-family: var(--mono); font-size: 0.66rem; color: var(--muted);
+      padding: 1px 4px; border-radius: 3px; background: var(--bg); border: 1px solid var(--border);
+    }
+    .kc-step-pills { display: flex; flex-wrap: wrap; gap: 5px; }
     .kc-tech-pill {
-      font-family: var(--mono); font-size: 0.66rem; line-height: 1.25;
-      padding: 3px 5px; border-radius: 3px; background: rgba(16, 185, 129, 0.14);
-      color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.28); word-break: break-word;
+      font-family: var(--mono); font-size: 0.7rem; line-height: 1.25;
+      padding: 3px 7px; border-radius: 4px; background: rgba(16, 185, 129, 0.12);
+      color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.28);
     }
-    .kc-stage.active.atlas .kc-tech-pill {
-      background: rgba(245, 158, 11, 0.14); color: #fde68a; border-color: rgba(245, 158, 11, 0.3);
+    .kc-step.atlas .kc-tech-pill {
+      background: rgba(245, 158, 11, 0.12); color: #fde68a; border-color: rgba(245, 158, 11, 0.3);
     }
     .mitre-pill {
       display: inline-block; font-family: var(--mono); font-size: 0.72rem;
@@ -1688,36 +1696,32 @@
       const atk = (attackIds || []).map(lookupMitre);
       const atl = (atlasIds || []).map(lookupMitre);
       if (!atk.length && !atl.length) return '';
-      const blocks = [];
-      if (atk.length) {
+      function buildBlock(title, stages, itemsList, isAtlas) {
         const byStage = {};
-        atk.forEach(m => { if (m.stage) { (byStage[m.stage] = byStage[m.stage] || []).push(m); } });
-        const activeStages = Object.keys(byStage);
-        if (activeStages.length) {
-          const cols = ATTACK_STAGES.map(st => {
-            const items = byStage[st] || [];
-            const activeCls = items.length ? ' active' : '';
-            const pills = items.map(m => `<div class="kc-tech-pill"><strong>${esc(m.id)}</strong> ${esc(m.name)}</div>`).join('');
-            return `<div class="kc-stage${activeCls}"><div class="kc-stage-lbl">${esc(st)}</div>${pills}</div>`;
-          }).join('');
-          blocks.push(`<div class="kc-wrap"><div class="kc-head"><span>MITRE ATT&amp;CK KILL CHAIN</span><span>${activeStages.length} active stage${activeStages.length === 1 ? '' : 's'}</span></div><div class="kc-track">${cols}</div></div>`);
-        }
+        itemsList.forEach(m => { if (m.stage) { (byStage[m.stage] = byStage[m.stage] || []).push(m); } });
+        const activeStages = stages.filter(st => (byStage[st] || []).length > 0);
+        if (!activeStages.length) return '';
+        const cls = isAtlas ? ' atlas' : '';
+        const segs = stages.map((st, idx) => {
+          const hit = byStage[st] || [];
+          const tip = hit.length
+            ? `${idx + 1}. ${st}: ${hit.map(m => m.id + (m.name ? ' ' + m.name : '')).join(', ')}`
+            : `${idx + 1}. ${st}`;
+          return `<div class="kc-seg${hit.length ? ' active' + cls : ''}" title="${esc(tip)}"></div>`;
+        }).join('');
+        const steps = stages.map((st, idx) => {
+          const hit = byStage[st] || [];
+          if (!hit.length) return '';
+          const num = String(idx + 1).padStart(2, '0');
+          const pills = hit.map(m => `<span class="kc-tech-pill"><strong>${esc(m.id)}</strong>${m.name ? ' — ' + esc(m.name) : ''}</span>`).join('');
+          return `<div class="kc-step${cls}"><div class="kc-step-head"><span class="kc-step-num">${num}/${stages.length}</span><span>${esc(st)}</span></div><div class="kc-step-pills">${pills}</div></div>`;
+        }).join('');
+        return `<div class="kc-wrap"><div class="kc-head"><span>${title}</span><span>${activeStages.length} of ${stages.length} stages</span></div><div class="kc-bar">${segs}</div><div class="kc-timeline">${steps}</div></div>`;
       }
-      if (atl.length) {
-        const byStage = {};
-        atl.forEach(m => { if (m.stage) { (byStage[m.stage] = byStage[m.stage] || []).push(m); } });
-        const activeStages = Object.keys(byStage);
-        if (activeStages.length) {
-          const cols = ATLAS_STAGES.map(st => {
-            const items = byStage[st] || [];
-            const activeCls = items.length ? ' active atlas' : '';
-            const pills = items.map(m => `<div class="kc-tech-pill"><strong>${esc(m.id)}</strong> ${esc(m.name)}</div>`).join('');
-            return `<div class="kc-stage${activeCls}"><div class="kc-stage-lbl">${esc(st)}</div>${pills}</div>`;
-          }).join('');
-          blocks.push(`<div class="kc-wrap"><div class="kc-head"><span>MITRE ATLAS AI ATTACK STAGES</span><span>${activeStages.length} active stage${activeStages.length === 1 ? '' : 's'}</span></div><div class="kc-track">${cols}</div></div>`);
-        }
-      }
-      return blocks.join('');
+      return [
+        buildBlock('MITRE ATT&amp;CK KILL CHAIN', ATTACK_STAGES, atk, false),
+        buildBlock('MITRE ATLAS AI ATTACK STAGES', ATLAS_STAGES, atl, true),
+      ].join('');
     }
 
     function switchDetailTab(name, btn) {
@@ -1768,8 +1772,7 @@
         <div class="drawer-body">
           <div id="dpanel-overview" class="dpanel active">
             <div class="section-lbl" style="margin-top:0;">Summary</div>
-            <p style="margin:0 0 12px; font-size:0.85rem; color:var(--text-2); line-height:1.55;">${esc(r.what_happened)}</p>
-            ${renderKillChainGraph(r.mitre.attack || [], r.mitre.atlas || [])}
+            <p style="margin:0 0 16px; font-size:0.85rem; color:var(--text-2); line-height:1.55;">${esc(r.what_happened)}</p>
             <div class="section-lbl">Metadata</div>
             <div class="kv-grid">
               <div class="kv-k">Confidence</div><div>${r.confidence}%</div>
@@ -1780,6 +1783,7 @@
               <div class="kv-k">First Seen</div><div class="num-cell">${esc(r.first_seen || '--')}</div>
               <div class="kv-k">Last Updated</div><div class="num-cell">${esc(r.last_seen || '--')}</div>
             </div>
+            ${renderKillChainGraph(r.mitre.attack || [], r.mitre.atlas || [])}
           </div>
 
           <div id="dpanel-iocs" class="dpanel">
