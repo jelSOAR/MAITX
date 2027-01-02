@@ -247,6 +247,50 @@
     }
     .pager-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
+    /* MITRE ATT&CK / ATLAS Kill-Chain Stage Graph */
+    .kc-wrap {
+      border: 1px solid var(--border); border-radius: 6px; background: var(--surface);
+      padding: 12px 14px; margin: 12px 0 16px;
+    }
+    .kc-head {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      margin-bottom: 10px; font-size: 0.72rem; font-family: var(--mono); color: var(--muted);
+    }
+    .kc-track {
+      display: flex; align-items: stretch; gap: 4px; overflow-x: auto; padding-bottom: 4px;
+    }
+    .kc-stage {
+      flex: 1 0 92px; border: 1px solid var(--border); border-radius: 4px;
+      padding: 7px 8px; background: var(--bg); opacity: 0.42; transition: opacity 0.15s;
+      display: flex; flex-direction: column; gap: 4px; min-width: 92px;
+    }
+    .kc-stage.active {
+      opacity: 1; border-color: rgba(16, 185, 129, 0.55); background: rgba(16, 185, 129, 0.08);
+      box-shadow: inset 0 2px 0 var(--accent);
+    }
+    .kc-stage.active.atlas {
+      border-color: rgba(245, 158, 11, 0.55); background: rgba(245, 158, 11, 0.08);
+      box-shadow: inset 0 2px 0 #f59e0b;
+    }
+    .kc-stage-lbl {
+      font-size: 0.66rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--muted); line-height: 1.2;
+    }
+    .kc-stage.active .kc-stage-lbl { color: var(--text); }
+    .kc-tech-pill {
+      font-family: var(--mono); font-size: 0.66rem; line-height: 1.25;
+      padding: 3px 5px; border-radius: 3px; background: rgba(16, 185, 129, 0.14);
+      color: #a7f3d0; border: 1px solid rgba(16, 185, 129, 0.28); word-break: break-word;
+    }
+    .kc-stage.active.atlas .kc-tech-pill {
+      background: rgba(245, 158, 11, 0.14); color: #fde68a; border-color: rgba(245, 158, 11, 0.3);
+    }
+    .mitre-pill {
+      display: inline-block; font-family: var(--mono); font-size: 0.72rem;
+      padding: 2px 7px; margin: 2px 4px 2px 0; border-radius: 4px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text-2);
+    }
+
     @media (max-width: 820px) {
       .shell { grid-template-columns: 1fr; }
       .rail { position: static; height: auto; width: 100%; min-width: 0; max-width: none; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -315,10 +359,6 @@
           <h1 class="page-title" id="activePageTitle">Threat Feed</h1>
           <div class="telemetry" id="headerTelemetry">
             <span><strong id="kpiTotal">--</strong> verified</span>
-            <span class="sep">/</span>
-            <span><strong id="kpiAi">--</strong> AI</span>
-            <span class="sep">/</span>
-            <span><strong id="kpiMalware">--</strong> malware</span>
             <span class="sep">/</span>
             <span>sha <strong id="kpiSha">--</strong></span>
           </div>
@@ -1398,12 +1438,8 @@
         const res = await fetch('/api/v1/maitx/threats');
         const data = await res.json();
         ALL_THREATS = data.threats || [];
-        const aiCount = ALL_THREATS.filter(t => t.category === 'ai_attack' || t.category === 'ai_driven' || t.category === 'hybrid').length;
-        const malCount = ALL_THREATS.filter(t => t.category === 'malware').length;
         document.getElementById('kpiTotal').textContent = String(ALL_THREATS.length);
         document.getElementById('navThreatCount').textContent = String(ALL_THREATS.length);
-        document.getElementById('kpiAi').textContent = String(aiCount);
-        document.getElementById('kpiMalware').textContent = String(malCount);
         document.getElementById('kpiSha').textContent = (data.feed_sha256 || '').slice(0, 10);
         renderList();
       } catch (_) {
@@ -1460,7 +1496,7 @@
         return;
       }
       tbody.innerHTML = pageRows.map(r => {
-        const mitreAll = [...(r.mitre.attack||[]), ...(r.mitre.atlas||[])].join(', ');
+        const mitreAll = [...(r.mitre.attack||[]), ...(r.mitre.atlas||[])].map(formatMitreInline).join(' · ');
         const sev = (r.severity || 'medium').toLowerCase();
         const sel = r.record_id === SELECTED_REC_ID ? 'selected' : '';
         return `
@@ -1478,6 +1514,210 @@
           </tr>
         `;
       }).join('');
+    }
+
+    // Compact Client-Side MITRE ATT&CK & ATLAS Technique + Stage Catalog (0 bytes DB overhead)
+    const ATTACK_STAGES = [
+      'Reconnaissance', 'Resource Development', 'Initial Access', 'Execution',
+      'Persistence', 'Privilege Escalation', 'Defense Evasion', 'Credential Access',
+      'Discovery', 'Lateral Movement', 'Collection', 'Command & Control',
+      'Exfiltration', 'Impact'
+    ];
+    const ATLAS_STAGES = [
+      'Reconnaissance', 'Resource Development', 'Initial Access', 'ML Model Access',
+      'Execution', 'Persistence', 'Privilege Escalation', 'Defense Evasion',
+      'Discovery', 'Collection', 'ML Attack Staging', 'Exfiltration', 'Impact'
+    ];
+    const MITRE_CATALOG = {
+      // ATT&CK Enterprise Techniques
+      'T1595': ['Active Scanning', 'Reconnaissance'],
+      'T1592': ['Gather Victim Host Info', 'Reconnaissance'],
+      'T1590': ['Gather Victim Network Info', 'Reconnaissance'],
+      'T1589': ['Gather Victim Identity Info', 'Reconnaissance'],
+      'T1583': ['Acquire Infrastructure', 'Resource Development'],
+      'T1583.001': ['Domains', 'Resource Development'],
+      'T1583.003': ['Virtual Private Server', 'Resource Development'],
+      'T1584': ['Compromise Infrastructure', 'Resource Development'],
+      'T1587': ['Develop Capabilities', 'Resource Development'],
+      'T1588': ['Obtain Capabilities', 'Resource Development'],
+      'T1190': ['Exploit Public-Facing Application', 'Initial Access'],
+      'T1133': ['External Remote Services', 'Initial Access'],
+      'T1566': ['Phishing', 'Initial Access'],
+      'T1566.001': ['Spearphishing Attachment', 'Initial Access'],
+      'T1566.002': ['Spearphishing Link', 'Initial Access'],
+      'T1189': ['Drive-by Compromise', 'Initial Access'],
+      'T1078': ['Valid Accounts', 'Initial Access'],
+      'T1195': ['Supply Chain Compromise', 'Initial Access'],
+      'T1195.002': ['Compromise Software Supply Chain', 'Initial Access'],
+      'T1059': ['Command & Scripting Interpreter', 'Execution'],
+      'T1059.001': ['PowerShell', 'Execution'],
+      'T1059.003': ['Windows Command Shell', 'Execution'],
+      'T1059.004': ['Unix Shell', 'Execution'],
+      'T1059.006': ['Python', 'Execution'],
+      'T1203': ['Exploitation for Client Execution', 'Execution'],
+      'T1204': ['User Execution', 'Execution'],
+      'T1204.002': ['Malicious File', 'Execution'],
+      'T1053': ['Scheduled Task/Job', 'Persistence'],
+      'T1547': ['Boot or Logon Autostart', 'Persistence'],
+      'T1543': ['Create or Modify System Process', 'Persistence'],
+      'T1505.003': ['Web Shell', 'Persistence'],
+      'T1136': ['Create Account', 'Persistence'],
+      'T1068': ['Exploitation for Privilege Escalation', 'Privilege Escalation'],
+      'T1548': ['Abuse Elevation Control', 'Privilege Escalation'],
+      'T1055': ['Process Injection', 'Defense Evasion'],
+      'T1027': ['Obfuscated Files or Information', 'Defense Evasion'],
+      'T1140': ['Deobfuscate/Decode Files', 'Defense Evasion'],
+      'T1562': ['Impair Defenses', 'Defense Evasion'],
+      'T1562.001': ['Disable or Modify Tools', 'Defense Evasion'],
+      'T1070': ['Indicator Removal', 'Defense Evasion'],
+      'T1036': ['Masquerading', 'Defense Evasion'],
+      'T1218': ['System Binary Proxy Execution', 'Defense Evasion'],
+      'T1110': ['Brute Force', 'Credential Access'],
+      'T1003': ['OS Credential Dumping', 'Credential Access'],
+      'T1555': ['Credentials from Password Stores', 'Credential Access'],
+      'T1552': ['Unsecured Credentials', 'Credential Access'],
+      'T1552.001': ['Credentials In Files', 'Credential Access'],
+      'T1528': ['Steal Application Access Token', 'Credential Access'],
+      'T1539': ['Steal Web Session Cookie', 'Credential Access'],
+      'T1082': ['System Information Discovery', 'Discovery'],
+      'T1083': ['File and Directory Discovery', 'Discovery'],
+      'T1046': ['Network Service Discovery', 'Discovery'],
+      'T1057': ['Process Discovery', 'Discovery'],
+      'T1018': ['Remote System Discovery', 'Discovery'],
+      'T1021': ['Remote Services', 'Lateral Movement'],
+      'T1021.001': ['Remote Desktop Protocol', 'Lateral Movement'],
+      'T1021.004': ['SSH', 'Lateral Movement'],
+      'T1210': ['Exploitation of Remote Services', 'Lateral Movement'],
+      'T1560': ['Archive Collected Data', 'Collection'],
+      'T1005': ['Data from Local System', 'Collection'],
+      'T1071': ['Application Layer Protocol', 'Command & Control'],
+      'T1071.001': ['Web Protocols', 'Command & Control'],
+      'T1071.004': ['DNS', 'Command & Control'],
+      'T1573': ['Encrypted Channel', 'Command & Control'],
+      'T1105': ['Ingress Tool Transfer', 'Command & Control'],
+      'T1090': ['Proxy', 'Command & Control'],
+      'T1095': ['Non-Application Layer Protocol', 'Command & Control'],
+      'T1571': ['Non-Standard Port', 'Command & Control'],
+      'T1572': ['Protocol Tunneling', 'Command & Control'],
+      'T1041': ['Exfiltration Over C2 Channel', 'Exfiltration'],
+      'T1567': ['Exfiltration Over Web Service', 'Exfiltration'],
+      'T1048': ['Exfiltration Over Alternative Protocol', 'Exfiltration'],
+      'T1486': ['Data Encrypted for Impact', 'Impact'],
+      'T1490': ['Inhibit System Recovery', 'Impact'],
+      'T1496': ['Resource Hijacking', 'Impact'],
+      'T1498': ['Network Denial of Service', 'Impact'],
+      'T1499': ['Endpoint Denial of Service', 'Impact'],
+      'T1485': ['Data Destruction', 'Impact'],
+      'T1565': ['Data Manipulation', 'Impact'],
+      // MITRE ATLAS AI/ML Techniques
+      'AML.T0000': ['Search for Victim\'s Publicly Available Research', 'Reconnaissance'],
+      'AML.T0001': ['Search for Publicly Available Adversarial Artifacts', 'Reconnaissance'],
+      'AML.T0002': ['Acquire Public ML Artifacts', 'Resource Development'],
+      'AML.T0003': ['Acquire Infrastructure', 'Resource Development'],
+      'AML.T0004': ['Publish Poisoned Datasets', 'Resource Development'],
+      'AML.T0005': ['Create Proxy ML Model', 'ML Attack Staging'],
+      'AML.T0006': ['Active Scanning (AI Endpoints)', 'Reconnaissance'],
+      'AML.T0007': ['Discover ML Artifacts', 'Discovery'],
+      'AML.T0008': ['Acquire Commercial AI Services', 'Resource Development'],
+      'AML.T0010': ['ML Supply Chain Compromise', 'Initial Access'],
+      'AML.T0011': ['User Execution (Malicious AI Artifact)', 'Execution'],
+      'AML.T0012': ['Valid Accounts (AI Platform)', 'Initial Access'],
+      'AML.T0013': ['Discover ML Model Ontology', 'Discovery'],
+      'AML.T0014': ['Discover ML Model Family', 'Discovery'],
+      'AML.T0015': ['Evade ML Model', 'Defense Evasion'],
+      'AML.T0016': ['Obtain Capabilities', 'Resource Development'],
+      'AML.T0017': ['Develop Capabilities', 'Resource Development'],
+      'AML.T0018': ['Backdoor ML Model', 'Persistence'],
+      'AML.T0019': ['Publish Poisoned Models', 'Resource Development'],
+      'AML.T0020': ['Poison Training Data', 'Persistence'],
+      'AML.T0024': ['Exfiltration via ML Inference API', 'Exfiltration'],
+      'AML.T0025': ['Exfiltration via Cyber Means', 'Exfiltration'],
+      'AML.T0029': ['Denial of ML Service', 'Impact'],
+      'AML.T0031': ['Erode ML Model Integrity', 'Impact'],
+      'AML.T0034': ['Cost Harvesting / Token Exhaustion', 'Impact'],
+      'AML.T0035': ['ML Artifact Collection', 'Collection'],
+      'AML.T0036': ['Data from Information Repositories', 'Collection'],
+      'AML.T0037': ['Data from Local System', 'Collection'],
+      'AML.T0040': ['ML Model Inference API Access', 'ML Model Access'],
+      'AML.T0041': ['Physical Environment Access', 'ML Model Access'],
+      'AML.T0042': ['Verify Attack', 'ML Attack Staging'],
+      'AML.T0043': ['Craft Adversarial Data', 'ML Attack Staging'],
+      'AML.T0044': ['Full ML Model Access', 'ML Model Access'],
+      'AML.T0046': ['Spamming ML System with Chaff Data', 'Impact'],
+      'AML.T0047': ['ML-Enabled Product or Service Access', 'ML Model Access'],
+      'AML.T0048': ['External Harms (AI Abuse)', 'Impact'],
+      'AML.T0049': ['Exploit Public-Facing Application (AI)', 'Initial Access'],
+      'AML.T0050': ['Command & Scripting via AI Agent', 'Execution'],
+      'AML.T0051': ['LLM Prompt Injection', 'Execution'],
+      'AML.T0051.000': ['Direct Prompt Injection', 'Execution'],
+      'AML.T0051.001': ['Indirect Prompt Injection', 'Execution'],
+      'AML.T0052': ['Phishing via LLM', 'Initial Access'],
+      'AML.T0053': ['LLM Plugin / Tool Compromise', 'Execution'],
+      'AML.T0054': ['LLM Jailbreak', 'Defense Evasion'],
+      'AML.T0055': ['Unsecured Credentials (AI Keys)', 'Credential Access'],
+      'AML.T0056': ['LLM Meta Prompt Extraction', 'Exfiltration'],
+      'AML.T0057': ['LLM Data Leakage', 'Exfiltration'],
+      'AML.T0058': ['AI Agent Context Poisoning', 'Persistence'],
+      'AML.T0061': ['LLM Prompt Self-Replication', 'Execution'],
+      'AML.T0062': ['Exfiltrate Model Weights / Distillation', 'Exfiltration']
+    };
+
+    function lookupMitre(id) {
+      const key = String(id || '').trim().toUpperCase();
+      if (MITRE_CATALOG[key]) return { id: key, name: MITRE_CATALOG[key][0], stage: MITRE_CATALOG[key][1] };
+      const parent = key.includes('.') ? key.split('.')[0] : '';
+      if (parent && MITRE_CATALOG[parent]) return { id: key, name: MITRE_CATALOG[parent][0], stage: MITRE_CATALOG[parent][1] };
+      return { id: key, name: '', stage: '' };
+    }
+
+    function formatMitreInline(id) {
+      const m = lookupMitre(id);
+      return m.name ? `${m.id} (${m.name})` : m.id;
+    }
+
+    function renderMitrePills(ids) {
+      if (!ids || !ids.length) return '<span style="color:var(--muted);">None</span>';
+      return ids.map(id => {
+        const m = lookupMitre(id);
+        const label = m.name ? `${m.id} — ${m.name}` : m.id;
+        return `<span class="mitre-pill" title="${esc(m.stage || 'MITRE Technique')}">${esc(label)}</span>`;
+      }).join('');
+    }
+
+    function renderKillChainGraph(attackIds, atlasIds) {
+      const atk = (attackIds || []).map(lookupMitre);
+      const atl = (atlasIds || []).map(lookupMitre);
+      if (!atk.length && !atl.length) return '';
+      const blocks = [];
+      if (atk.length) {
+        const byStage = {};
+        atk.forEach(m => { if (m.stage) { (byStage[m.stage] = byStage[m.stage] || []).push(m); } });
+        const activeStages = Object.keys(byStage);
+        if (activeStages.length) {
+          const cols = ATTACK_STAGES.map(st => {
+            const items = byStage[st] || [];
+            const activeCls = items.length ? ' active' : '';
+            const pills = items.map(m => `<div class="kc-tech-pill"><strong>${esc(m.id)}</strong> ${esc(m.name)}</div>`).join('');
+            return `<div class="kc-stage${activeCls}"><div class="kc-stage-lbl">${esc(st)}</div>${pills}</div>`;
+          }).join('');
+          blocks.push(`<div class="kc-wrap"><div class="kc-head"><span>MITRE ATT&amp;CK KILL CHAIN</span><span>${activeStages.length} active stage${activeStages.length === 1 ? '' : 's'}</span></div><div class="kc-track">${cols}</div></div>`);
+        }
+      }
+      if (atl.length) {
+        const byStage = {};
+        atl.forEach(m => { if (m.stage) { (byStage[m.stage] = byStage[m.stage] || []).push(m); } });
+        const activeStages = Object.keys(byStage);
+        if (activeStages.length) {
+          const cols = ATLAS_STAGES.map(st => {
+            const items = byStage[st] || [];
+            const activeCls = items.length ? ' active atlas' : '';
+            const pills = items.map(m => `<div class="kc-tech-pill"><strong>${esc(m.id)}</strong> ${esc(m.name)}</div>`).join('');
+            return `<div class="kc-stage${activeCls}"><div class="kc-stage-lbl">${esc(st)}</div>${pills}</div>`;
+          }).join('');
+          blocks.push(`<div class="kc-wrap"><div class="kc-head"><span>MITRE ATLAS AI ATTACK STAGES</span><span>${activeStages.length} active stage${activeStages.length === 1 ? '' : 's'}</span></div><div class="kc-track">${cols}</div></div>`);
+        }
+      }
+      return blocks.join('');
     }
 
     function switchDetailTab(name, btn) {
@@ -1528,14 +1768,15 @@
         <div class="drawer-body">
           <div id="dpanel-overview" class="dpanel active">
             <div class="section-lbl" style="margin-top:0;">Summary</div>
-            <p style="margin:0 0 16px; font-size:0.85rem; color:var(--text-2); line-height:1.55;">${esc(r.what_happened)}</p>
+            <p style="margin:0 0 12px; font-size:0.85rem; color:var(--text-2); line-height:1.55;">${esc(r.what_happened)}</p>
+            ${renderKillChainGraph(r.mitre.attack || [], r.mitre.atlas || [])}
             <div class="section-lbl">Metadata</div>
             <div class="kv-grid">
               <div class="kv-k">Confidence</div><div>${r.confidence}%</div>
-              <div class="kv-k">Sightings</div><div>${r.sightings}${r.source_count >= 2 ? ` <span class="cat-badge" style="margin-left:6px; border-color:rgba(16,185,129,0.45); color:var(--accent);">Corroborated by ${r.source_count} sources</span>` : ''}</div>
+              <div class="kv-k">Sightings</div><div>${r.sightings}${r.community_sightings ? ` <span style="color:var(--muted); font-size:0.78rem;">(+${r.community_sightings} community)</span>` : ''}${r.source_count >= 2 ? ` <span class="cat-badge" style="margin-left:6px; border-color:rgba(16,185,129,0.45); color:var(--accent);">Corroborated by ${r.source_count} sources</span>` : ''}</div>
               <div class="kv-k">Status</div><div>${esc(r.status)}</div>
-              <div class="kv-k">MITRE ATT&amp;CK</div><div>${esc((r.mitre.attack||[]).join(', ') || 'None')}</div>
-              <div class="kv-k">MITRE ATLAS</div><div>${esc((r.mitre.atlas||[]).join(', ') || 'None')}</div>
+              <div class="kv-k">MITRE ATT&amp;CK</div><div>${renderMitrePills(r.mitre.attack || [])}</div>
+              <div class="kv-k">MITRE ATLAS</div><div>${renderMitrePills(r.mitre.atlas || [])}</div>
               <div class="kv-k">First Seen</div><div class="num-cell">${esc(r.first_seen || '--')}</div>
               <div class="kv-k">Last Updated</div><div class="num-cell">${esc(r.last_seen || '--')}</div>
             </div>

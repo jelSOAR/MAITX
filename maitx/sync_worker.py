@@ -195,13 +195,13 @@ def _get_abusech_key() -> str:
     ).strip()
 
 
-def sync_threatfox_optional(hub: MAISPHubEngine, limit: int = 12) -> int:
+def sync_threatfox_optional(hub: MAISPHubEngine, limit: int = 12, days: int = 1) -> int:
     auth_key = _get_abusech_key()
     if not auth_key:
         return 0
     data = _http_post_json(
         "https://threatfox-api.abuse.ch/api/v1/",
-        {"query": "get_iocs", "days": 1},
+        {"query": "get_iocs", "days": max(1, min(7, int(days)))},
         headers={"Auth-Key": auth_key},
     )
     items = data.get("data") if isinstance(data, dict) else []
@@ -444,6 +444,99 @@ def sync_emerging_threats(hub: MAISPHubEngine) -> int:
     )
 
 
+def sync_ghsa_ai_advisories(hub: MAISPHubEngine, limit: int = 15) -> int:
+    """Pull recent high/critical AI/ML framework CVEs from GitHub Advisory Database (zero key required)."""
+    ai_packages = [
+        ("pip", "langchain"), ("pip", "langchain-core"), ("pip", "langchain-community"),
+        ("pip", "mlflow"), ("pip", "ray"), ("pip", "vllm"), ("pip", "litellm"),
+        ("pip", "gradio"), ("pip", "open-webui"), ("pip", "transformers"),
+        ("pip", "llama-index"), ("pip", "mcp"), ("npm", "@modelcontextprotocol/sdk"),
+    ]
+    count = 0
+    seen_cves: set[str] = set()
+    for eco, pkg in ai_packages:
+        if count >= limit:
+            break
+        try:
+            url = f"https://api.github.com/advisories?ecosystem={eco}&affects={pkg}&per_page=8"
+            raw = _http_get_text(url, headers={"Accept": "application/vnd.github+json", "User-Agent": "MAITX-Hub-Sync/1.0"}, timeout=15)
+            items = json.loads(raw)
+        except Exception:
+            continue
+        if not isinstance(items, list):
+            continue
+        for adv in items:
+            if count >= limit:
+                break
+            sev = str(adv.get("severity") or "high").lower()
+            if sev not in ("critical", "high"):
+                continue
+            cve = str(adv.get("cve_id") or "").strip().upper()
+            ghsa = str(adv.get("ghsa_id") or "").strip().upper()
+            key = cve or ghsa
+            if not key or key in seen_cves:
+                continue
+            seen_cves.add(key)
+            summary_txt = str(adv.get("summary") or f"Critical/High vulnerability in AI framework {pkg}.").strip()[:360]
+            iocs = []
+            if cve.startswith("CVE-"):
+                iocs.append({"type": "cve", "value": cve})
+            if not iocs:
+                continue
+            ok = _upsert_verified(hub, {
+                "title": f"{cve} ({pkg}): {summary_txt[:90]}",
+                "threat_class": "ai_attack",
+                "severity": "critical" if sev == "critical" else "high",
+                "tlp": "TLP:CLEAR",
+                "summary": f"GitHub Advisory ({ghsa}) affecting AI/ML package '{pkg}': {summary_txt}",
+                "iocs": iocs,
+                "mitre_attack": ["T1190", "T1195.002"],
+                "mitre_atlas": ["AML.T0010", "AML.T0049"],
+                "containment_playbook": f"Upgrade {pkg} to the patched release immediately, restrict external exposure of AI inference/orchestration endpoints, and audit recent tool/model invocations.",
+            }, org_id="osint:ghsa_ai")
+            if ok:
+                count += 1
+    return count
+
+
+def sync_digitalside_threatintel(hub: MAISPHubEngine, limit: int = 20) -> int:
+    """Pull recent malware C2 domains from DigitalSide Threat-Intel official GitHub mirror (zero key required)."""
+    raw = _http_get_text("https://raw.githubusercontent.com/davidonzo/Threat-Intel/master/lists/latestdomains.txt", timeout=20)
+    domains: list[str] = []
+    for line in raw.splitlines():
+        s = line.strip().lower()
+        if not s or s.startswith("#") or "." not in s or " " in s:
+            continue
+        if s not in domains:
+            domains.append(s)
+        if len(domains) >= limit * 4:
+            break
+    if not domains:
+        return 0
+    # Group into clean chunks of 10 domains per threat record
+    count = 0
+    for idx in range(0, len(domains), 10):
+        chunk = domains[idx:idx + 10]
+        if not chunk:
+            break
+        batch_num = (idx // 10) + 1
+        ok = _upsert_verified(hub, {
+            "title": f"DigitalSide Threat-Intel Active Malware Domains (Batch #{batch_num})",
+            "threat_class": "malware",
+            "severity": "high",
+            "tlp": "TLP:CLEAR",
+            "summary": "Recently observed active malware distribution and C2 domains published by DigitalSide OSINT Threat-Intel.",
+            "iocs": [{"type": "domain", "value": d} for d in chunk],
+            "mitre_attack": ["T1071.001", "T1105"],
+            "containment_playbook": "Sinkhole or block listed domains at DNS resolver / secure web gateway and investigate internal clients querying them.",
+        }, org_id="osint:digitalside")
+        if ok:
+            count += 1
+        if count >= limit:
+            break
+    return count
+
+
 def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
     """Run all Layer-A OSINT + MITRE ATLAS pullers synchronously and return a summary."""
     target_hub = hub or MAISPHubEngine()
@@ -454,6 +547,7 @@ def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
         ("feodotracker", sync_feodo_tracker),
         ("spamhaus_drop", sync_spamhaus_drop),
         ("mitre_atlas", sync_mitre_atlas_cases),
+        ("ghsa_ai", sync_ghsa_ai_advisories),
         ("threatfox", sync_threatfox_optional),
         ("urlhaus", sync_urlhaus_optional),
         ("malwarebazaar", sync_malwarebazaar_optional),
@@ -461,6 +555,7 @@ def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
         ("openphish", sync_openphish),
         ("cinsscore", sync_cinsscore),
         ("emerging_threats", sync_emerging_threats),
+        ("digitalside", sync_digitalside_threatintel),
     ]:
         try:
             n = fn(target_hub)
@@ -478,19 +573,76 @@ def run_layer_a_sync_once(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
     return summary
 
 
+def run_layer_a_backfill(hub: MAISPHubEngine | None = None) -> dict[str, Any]:
+    """Controlled one-time/on-demand bulk backfill pulling expanded recent IOCs across all Layer-A feeds."""
+    global MAX_AUTO_VERIFY_PER_SOURCE
+    target_hub = hub or MAISPHubEngine()
+    _SYNC_BATCH_AUTO_VERIFIED.clear()
+    prev_cap = MAX_AUTO_VERIFY_PER_SOURCE
+    MAX_AUTO_VERIFY_PER_SOURCE = 200
+    results: dict[str, Any] = {}
+    try:
+        jobs = [
+            ("cisa_kev", lambda h: sync_cisa_kev(h, limit=120)),
+            ("feodotracker", lambda h: sync_feodo_tracker(h, limit=40)),
+            ("spamhaus_drop", lambda h: sync_spamhaus_drop(h)),
+            ("mitre_atlas", lambda h: sync_mitre_atlas_cases(h, limit=60)),
+            ("ghsa_ai", lambda h: sync_ghsa_ai_advisories(h, limit=40)),
+            ("threatfox", lambda h: sync_threatfox_optional(h, limit=60, days=7)),
+            ("urlhaus", lambda h: sync_urlhaus_optional(h, limit=45)),
+            ("malwarebazaar", lambda h: sync_malwarebazaar_optional(h, limit=45)),
+            ("sslbl", lambda h: sync_sslbl(h)),
+            ("openphish", lambda h: sync_openphish(h)),
+            ("cinsscore", lambda h: sync_cinsscore(h)),
+            ("emerging_threats", lambda h: sync_emerging_threats(h)),
+            ("digitalside", lambda h: sync_digitalside_threatintel(h, limit=20)),
+        ]
+        for name, fn in jobs:
+            try:
+                n = fn(target_hub)
+                results[name] = {"ok": True, "synced": n}
+            except Exception as exc:
+                results[name] = {"ok": False, "error": str(exc)[:160], "synced": 0}
+    finally:
+        MAX_AUTO_VERIFY_PER_SOURCE = prev_cap
+    summary = {
+        "ran": True,
+        "mode": "backfill",
+        "last_run_at": int(time.time()),
+        "total_synced": sum(int(v.get("synced") or 0) for v in results.values()),
+        "sources": results,
+    }
+    _LAST_RUN_SUMMARY.clear()
+    _LAST_RUN_SUMMARY.update(summary)
+    return summary
+
+
 def get_sync_worker_status() -> dict[str, Any]:
     return dict(_LAST_RUN_SUMMARY)
 
 
 async def maisp_background_sync_loop() -> None:
-    """Async background loop for Starlette lifespan (initial sync after 15s, then every N hours)."""
+    """Async background loop for Starlette lifespan (initial sync after 15s, then every N hours).
+
+    Automatically runs a one-time expanded Layer-A backfill on startup if the hub has < 250 verified records.
+    """
     if os.environ.get("MAISP_SYNC_ENABLED", "true").strip().lower() in ("0", "false", "no"):
         return
     interval_h = max(1, int(os.environ.get("MAISP_SYNC_INTERVAL_HOURS", str(DEFAULT_INTERVAL_HOURS))))
     await asyncio.sleep(15)
+    first_run = True
     while True:
         try:
-            await asyncio.to_thread(run_layer_a_sync_once)
+            if first_run:
+                first_run = False
+                hub = MAISPHubEngine()
+                verified_cnt = len((hub.get_verified_feed(limit=300) or {}).get("records") or [])
+                if verified_cnt < 250 or os.environ.get("MAITX_FORCE_BACKFILL", "").strip().lower() in ("1", "true", "yes"):
+                    await asyncio.to_thread(run_layer_a_backfill, hub)
+                else:
+                    await asyncio.to_thread(run_layer_a_sync_once, hub)
+            else:
+                await asyncio.to_thread(run_layer_a_sync_once)
         except Exception:
             pass
         await asyncio.sleep(interval_h * 3600)
